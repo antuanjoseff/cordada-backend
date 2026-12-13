@@ -178,6 +178,7 @@ SIMPLE_JWT = {
 }
 
 CORS_ALLOW_ALL_ORIGINS = DEBUG
+SECURE_REFERRER_POLICY = 'strict-origin-when-cross-origin'
 
 
 # Email

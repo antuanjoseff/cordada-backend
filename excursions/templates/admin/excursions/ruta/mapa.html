@@ -1,0 +1,258 @@
+el {% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <style>
+    .cordada-map-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      padding: 10px 14px;
+      background: var(--darkened-bg, #f8f8f8);
+      border: 1px solid var(--hairline-color, #ddd);
+      border-radius: 6px;
+    }
+    .cordada-map-toolbar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+    }
+    .cordada-map-layout {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 14px;
+      min-height: 640px;
+    }
+    @media (max-width: 960px) {
+      .cordada-map-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+    .cordada-route-list {
+      border: 1px solid var(--hairline-color, #ddd);
+      border-radius: 6px;
+      overflow-y: auto;
+      max-height: 680px;
+      background: var(--body-bg, #fff);
+    }
+    .cordada-route-item {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--hairline-color, #eee);
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .cordada-route-item:hover,
+    .cordada-route-item.active {
+      background: var(--selected-bg, #eef5ff);
+    }
+    .cordada-route-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .cordada-color-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .cordada-route-meta {
+      font-size: 12px;
+      color: var(--body-quiet-color, #666);
+      line-height: 1.4;
+    }
+    #cordada-routes-map {
+      width: 100%;
+      min-height: 640px;
+      border: 1px solid var(--hairline-color, #ddd);
+      border-radius: 6px;
+      z-index: 1;
+    }
+  </style>
+{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">{% translate "Inici" %}</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label='excursions' %}">Excursions</a>
+    &rsaquo; <a href="{% url 'admin:excursions_ruta_changelist' %}">{% translate "Rutes" %}</a>
+    &rsaquo; {% translate "Mapa de rutes planificades" %}
+  </div>
+{% endblock %}
+
+{% block content %}
+  <form method="get" class="cordada-map-toolbar">
+    <label for="id_grup">
+      {% translate "Grup excursionista:" %}
+      <select name="grup" id="id_grup" onchange="this.form.submit()">
+        <option value="">{% translate "Tots els grups" %}</option>
+        {% for g in grups %}
+          <option value="{{ g.pk }}" {% if selected_grup_id == g.pk %}selected{% endif %}>
+            {{ g.nom }}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label for="id_planificades">
+      <input
+        type="checkbox"
+        name="planificades"
+        id="id_planificades"
+        value="1"
+        {% if nomes_planificades %}checked{% endif %}
+        onchange="this.form.submit()"
+      />
+      {% translate "Només rutes amb sortides planificades o en curs" %}
+    </label>
+
+    <span style="margin-left: auto; font-size: 13px;">
+      <strong>{{ rutes_count }}</strong> {% translate "rutes al mapa" %}
+    </span>
+    <a href="{% url 'admin:excursions_ruta_changelist' %}" class="button">
+      {% translate "Tornar a Rutes" %}
+    </a>
+  </form>
+
+  <div class="cordada-map-layout">
+    <div class="cordada-route-list" id="cordada-route-list"></div>
+    <div id="cordada-routes-map"></div>
+  </div>
+
+  {{ rutes_geojson|json_script:"cordada-rutes-data" }}
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script>
+    (function () {
+      const geojson = JSON.parse(document.getElementById('cordada-rutes-data').textContent);
+      const palette = [
+        '#e63946', '#1d3557', '#2a9d8f', '#f4a261',
+        '#6a4c93', '#1982c4', '#ff595e', '#8ac926'
+      ];
+
+      const icgcTopo = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/topo/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const icgcOrto = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/orto/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+        maxZoom: 17,
+        attribution: '&copy; OpenTopoMap (CC-BY-SA)'
+      });
+      const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      });
+
+      const map = L.map('cordada-routes-map', {
+        center: [41.9794, 2.8214],
+        zoom: 10,
+        layers: [icgcTopo]
+      });
+
+      L.control.layers({
+        'ICGC Topogràfic': icgcTopo,
+        'ICGC Ortofoto': icgcOrto,
+        'OpenTopoMap (Muntanya)': topo,
+        'OpenStreetMap': osm
+      }).addTo(map);
+
+      const listEl = document.getElementById('cordada-route-list');
+      const allBounds = L.latLngBounds();
+      const layerById = {};
+      const itemById = {};
+
+      if (!geojson.features.length) {
+        listEl.innerHTML = '<div style="padding:14px;">{% translate "No hi ha rutes amb traçat GPX per a aquest filtre." %}</div>';
+        return;
+      }
+
+      geojson.features.forEach(function (feature, idx) {
+        const props = feature.properties;
+        const color = palette[idx % palette.length];
+
+        let sortidesHtml = '';
+        if (props.sortides && props.sortides.length) {
+          sortidesHtml = '<div style="margin-top:6px;"><strong>{% translate "Sortides:" %}</strong><ul style="margin:4px 0 0 16px; padding:0;">' +
+            props.sortides.map(function (s) {
+              const hora = s.hora ? ' ' + s.hora : '';
+              return '<li><a href="' + s.url + '">' + s.data + hora + ' — ' + s.titol + '</a> (' + s.estat + ')</li>';
+            }).join('') +
+            '</ul></div>';
+        }
+
+        const metrics = [];
+        if (props.distancia_km !== null) metrics.push(props.distancia_km + ' km');
+        if (props.desnivell_positiu_m !== null) metrics.push('+' + props.desnivell_positiu_m + ' m');
+        if (props.desnivell_negatiu_m !== null) metrics.push('-' + props.desnivell_negatiu_m + ' m');
+
+        const popupHtml =
+          '<div style="min-width:220px;">' +
+          '<div style="font-weight:700; font-size:14px;">' + props.nom + '</div>' +
+          '<div style="color:#555; margin-bottom:4px;">' + props.grup + ' · ' + props.dificultat + '</div>' +
+          (metrics.length ? '<div><strong>' + metrics.join(' · ') + '</strong></div>' : '') +
+          sortidesHtml +
+          '<div style="margin-top:8px;"><a href="' + props.admin_url + '">{% translate "Editar ruta" %} &rarr;</a></div>' +
+          '</div>';
+
+        const layer = L.geoJSON(feature, {
+          style: { color: color, weight: 4, opacity: 0.88 }
+        }).addTo(map);
+        layer.bindPopup(popupHtml);
+        layerById[props.id] = layer;
+
+        const bounds = layer.getBounds();
+        if (bounds.isValid()) {
+          allBounds.extend(bounds);
+        }
+
+        const item = document.createElement('div');
+        item.className = 'cordada-route-item';
+        item.innerHTML =
+          '<div class="cordada-route-title">' +
+          '<span class="cordada-color-dot" style="background:' + color + ';"></span>' +
+          '<span>' + props.nom + '</span>' +
+          '</div>' +
+          '<div class="cordada-route-meta">' +
+          props.grup + '<br/>' +
+          (metrics.length ? metrics.join(' · ') + ' · ' : '') + props.dificultat +
+          (props.sortides.length ? '<br/>{% translate "Sortides:" %} ' + props.sortides.length : '') +
+          '</div>';
+
+        item.addEventListener('click', function () {
+          Object.values(itemById).forEach(function (el) { el.classList.remove('active'); });
+          item.classList.add('active');
+          if (bounds.isValid()) {
+            map.fitBounds(bounds, { padding: [30, 30] });
+          }
+          layer.openPopup();
+        });
+
+        itemById[props.id] = item;
+        listEl.appendChild(item);
+      });
+
+      if (allBounds.isValid()) {
+        map.fitBounds(allBounds, { padding: [25, 25] });
+      }
+    })();
+  </script>
+{% endblock %}

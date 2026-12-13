@@ -1,0 +1,90 @@
+<style>
+  .field-mapa_preview .flex-container {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .field-mapa_preview .readonly {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+</style>
+<div id="{{ map_id }}" style="width: 100%; min-width: 320px; max-width: 960px; height: 440px; border: 1px solid #ccc; border-radius: 6px; margin-top: 6px;"></div>
+<script>
+  (function () {
+    function initPreviewMap() {
+      const container = document.getElementById('{{ map_id }}');
+      if (!container || container._leaflet_id) return;
+
+      const icgcTopo = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/topo/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const icgcOrto = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/orto/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+        maxZoom: 17,
+        attribution: '&copy; OpenTopoMap (CC-BY-SA)'
+      });
+      const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      });
+
+      const map = L.map(container, { layers: [icgcTopo] });
+      L.control.layers({
+        'ICGC Topogràfic': icgcTopo,
+        'ICGC Ortofoto': icgcOrto,
+        'OpenTopoMap': topo,
+        'OpenStreetMap': osm
+      }).addTo(map);
+
+      const geom = {{ geojson|safe }};
+      const layer = L.geoJSON(geom, {
+        style: { color: '#e63946', weight: 4, opacity: 0.9 }
+      }).addTo(map);
+
+      const bounds = layer.getBounds();
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [20, 20] });
+      }
+
+      setTimeout(function () {
+        map.invalidateSize();
+        if (bounds.isValid()) {
+          map.fitBounds(bounds, { padding: [20, 20] });
+        }
+      }, 150);
+
+      if (geom.coordinates && geom.coordinates.length && geom.coordinates[0].length) {
+        const firstSeg = geom.coordinates[0];
+        const lastSeg = geom.coordinates[geom.coordinates.length - 1];
+        const start = firstSeg[0];
+        const end = lastSeg[lastSeg.length - 1];
+        L.circleMarker([start[1], start[0]], { radius: 6, color: '#1b8a3a', fillColor: '#2ecc71', fillOpacity: 1 })
+          .bindTooltip('Inici').addTo(map);
+        L.circleMarker([end[1], end[0]], { radius: 6, color: '#b71c1c', fillColor: '#e74c3c', fillOpacity: 1 })
+          .bindTooltip('Final').addTo(map);
+      }
+    }
+
+    if (window.L) {
+      initPreviewMap();
+      return;
+    }
+
+    if (!document.getElementById('cordada-leaflet-css')) {
+      const link = document.createElement('link');
+      link.id = 'cordada-leaflet-css';
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(link);
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.onload = initPreviewMap;
+    document.head.appendChild(script);
+  })();
+</script>

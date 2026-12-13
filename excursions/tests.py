@@ -1,7 +1,12 @@
+from datetime import date
+
 from django.contrib.auth import get_user_model
+from django.contrib.gis.geos import LineString, MultiLineString
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+
+from .models import GrupExcursionista, Ruta, Sortida
 
 Usuari = get_user_model()
 
@@ -104,3 +109,56 @@ class AuthTokenTests(APITestCase):
 
         reuse_res = self.client.post(self.refresh_url, {'refresh': new_refresh}, format='json')
         self.assertEqual(reuse_res.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class AdminMapTests(APITestCase):
+    def setUp(self):
+        self.admin_user = Usuari.objects.create_superuser(
+            username='admin_test',
+            email='admin_test@example.com',
+            password='admin_test',
+        )
+        self.client.force_login(self.admin_user)
+        self.grup = GrupExcursionista.objects.create(nom='Grup Prova Mapa')
+        self.ruta = Ruta.objects.create(
+            grup=self.grup,
+            nom='Ruta Els Àngels Test',
+            tracat=MultiLineString(
+                LineString([(2.8214, 41.9794, 70.0), (2.8830, 41.9850, 480.0)], srid=4326),
+                srid=4326,
+            ),
+            distancia_m=12500,
+            desnivell_positiu_m=410,
+        )
+        self.sortida = Sortida.objects.create(
+            ruta=self.ruta,
+            grup=self.grup,
+            titol='Sortida Test',
+            data_sortida=date(2026, 12, 25),
+            estat=Sortida.Estat.PLANIFICADA,
+        )
+
+    def test_admin_routes_map_view(self):
+        url = reverse('admin:excursions_ruta_mapa')
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertContains(response, 'cordada-routes-map')
+        self.assertContains(response, 'cordada-rutes-data')
+        features = response.context['rutes_geojson']['features']
+        self.assertEqual(len(features), 1)
+        self.assertEqual(features[0]['properties']['nom'], 'Ruta Els Àngels Test')
+
+        filtered = self.client.get(f'{url}?planificades=1&grup={self.grup.pk}')
+        self.assertEqual(filtered.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(filtered.context['rutes_geojson']['features']), 1)
+
+    def test_admin_ruta_and_sortida_change_pages_include_map_preview(self):
+        ruta_url = reverse('admin:excursions_ruta_change', args=[self.ruta.pk])
+        ruta_res = self.client.get(ruta_url)
+        self.assertEqual(ruta_res.status_code, status.HTTP_200_OK)
+        self.assertContains(ruta_res, f'ruta-map-{self.ruta.pk}')
+
+        sortida_url = reverse('admin:excursions_sortida_change', args=[self.sortida.pk])
+        sortida_res = self.client.get(sortida_url)
+        self.assertEqual(sortida_res.status_code, status.HTTP_200_OK)
+        self.assertContains(sortida_res, f'sortida-map-{self.sortida.pk}')

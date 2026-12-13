@@ -1,0 +1,60 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    volumes:
+      - cordada_postgres_data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=${DB_NAME:-cordada_db}
+      - POSTGRES_USER=${DB_USER:-cordada_user}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:-changeme}
+    networks:
+      - cordada_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-cordada_user} -d ${DB_NAME:-cordada_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build: .
+    restart: unless-stopped
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+             python manage.py collectstatic --noinput &&
+             gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3"
+    volumes:
+      - cordada_media:/app/media
+      - cordada_static:/app/staticfiles
+    env_file:
+      - .env
+    environment:
+      - DB_HOST=db
+      - DB_PORT=5432
+    networks:
+      - cordada_internal
+      - webproxy
+    depends_on:
+      db:
+        condition: service_healthy
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=webproxy"
+      - "traefik.http.routers.cordada.rule=Host(`cordada.trackio.es`)"
+      - "traefik.http.routers.cordada.priority=100"
+      - "traefik.http.routers.cordada.entrypoints=websecure"
+      - "traefik.http.routers.cordada.tls=true"
+      - "traefik.http.routers.cordada.tls.certresolver=elsmeuscertificats"
+      - "traefik.http.routers.cordada.service=cordada-svc"
+      - "traefik.http.services.cordada-svc.loadbalancer.server.port=8000"
+
+volumes:
+  cordada_postgres_data:
+  cordada_media:
+  cordada_static:
+
+networks:
+  cordada_internal:
+    driver: bridge
+  webproxy:
+    external: true

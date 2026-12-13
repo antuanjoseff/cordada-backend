@@ -1,0 +1,14 @@
+.git/
+.gitignore
+env/
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+db.sqlite3
+config/db_settings.py
+.env
+media/
+staticfiles/
+.vscode/
+.idea/

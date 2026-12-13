@@ -84,6 +84,25 @@
       overflow: hidden;
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
       background: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-weight: 700;
+      font-size: 13px;
+      box-sizing: border-box;
+    }
+    .cordada-avatar-initials-sm {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
     }
     .cordada-avatar-marker img {
       width: 100%;
@@ -269,7 +288,7 @@
 
         plannedRoutes.forEach(function (r) {
           L.geoJSON(r.geometry, {
-            style: { color: '#1d3557', weight: 3, opacity: 0.55, dashArray: '6, 6' }
+            style: { color: '#ff6b00', weight: 4, opacity: 0.9, dashArray: '8, 6' }
           }).bindTooltip(r.nom).addTo(plannedLayerGroup);
         });
 
@@ -294,28 +313,26 @@
             }).addTo(trailsLayerGroup);
           }
 
-          let marker;
-          if (pos.avatar) {
-            const size = isSos ? 42 : 36;
-            const icon = L.divIcon({
-              className: '',
-              iconSize: [size, size],
-              iconAnchor: [size / 2, size / 2],
-              html:
-                '<div class="cordada-avatar-marker" style="width:' + size + 'px;height:' + size + 'px;border:3px solid ' + color + ';">' +
-                '<img src="' + pos.avatar + '" alt="' + pos.nom_complet + '" />' +
-                '</div>'
-            });
-            marker = L.marker([pos.lat, pos.lon], { icon: icon }).addTo(markersLayerGroup);
-          } else {
-            marker = L.circleMarker([pos.lat, pos.lon], {
-              radius: isSos ? 10 : 8,
-              color: '#ffffff',
-              weight: 2,
-              fillColor: color,
-              fillOpacity: 0.95
-            }).addTo(markersLayerGroup);
-          }
+          const size = isSos ? 42 : 36;
+          const initials = (pos.nom_complet || pos.username || '?')
+            .split(/\s+/)
+            .filter(Boolean)
+            .slice(0, 2)
+            .map(function (w) { return w[0].toUpperCase(); })
+            .join('') || '?';
+
+          const markerHtml = pos.avatar
+            ? '<div class="cordada-avatar-marker" style="width:' + size + 'px;height:' + size + 'px;border:3px solid ' + color + ';"><img src="' + pos.avatar + '" alt="' + pos.nom_complet + '" /></div>'
+            : '<div class="cordada-avatar-marker" style="width:' + size + 'px;height:' + size + 'px;border:3px solid ' + color + ';background:' + color + ';">' + initials + '</div>';
+
+          const icon = L.divIcon({
+            className: '',
+            iconSize: [size, size],
+            iconAnchor: [size / 2, size / 2],
+            popupAnchor: [0, -(size / 2)],
+            html: markerHtml
+          });
+          const marker = L.marker([pos.lat, pos.lon], { icon: icon }).addTo(markersLayerGroup);
 
           const tsText = pos.timestamp
             ? new Date(pos.timestamp).toLocaleString() + ' (' + formatTimeAgo(pos.timestamp) + ')'
@@ -323,7 +340,7 @@
 
           const avatarPopupHtml = pos.avatar
             ? '<img src="' + pos.avatar + '" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:2px solid ' + color + ';flex-shrink:0;" />'
-            : '';
+            : '<div style="width:40px;height:40px;border-radius:50%;background:' + color + ';color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;flex-shrink:0;">' + initials + '</div>';
 
           const popupHtml =
             '<div style="min-width:230px;">' +
@@ -353,7 +370,7 @@
 
           const avatarListHtml = pos.avatar
             ? '<img src="' + pos.avatar + '" class="cordada-avatar-sm" alt="" />'
-            : '';
+            : '<span class="cordada-avatar-initials-sm" style="background:' + color + ';">' + initials + '</span>';
 
           const item = document.createElement('div');
           item.className = 'cordada-user-item' + (selectedTrackId === pos.track_id ? ' active' : '');

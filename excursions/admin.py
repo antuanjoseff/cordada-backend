@@ -289,10 +289,17 @@ class TrackAdmin(admin.GISModelAdmin):
                 'timestamp': timestamp.isoformat() if timestamp else None,
             }
 
+        usuari = obj.usuari
         track_data = {
             'trail': trail,
             'last_point': last_point,
             'planned_route': planned_route,
+            'estat': obj.estat,
+            'user': {
+                'username': usuari.username,
+                'nom_complet': usuari.get_full_name() or usuari.username,
+                'avatar': usuari.avatar.url if usuari.avatar else None,
+            },
         }
         html = render_to_string(
             'admin/excursions/includes/track_preview_map.html',

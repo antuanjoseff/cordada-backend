@@ -1,4 +1,4 @@
-<style>
+po<style>
   .field-mapa_preview .flex-container {
     flex-direction: column;
     align-items: stretch;
@@ -6,6 +6,26 @@
   .field-mapa_preview .readonly {
     width: 100%;
     flex: 1 1 100%;
+  }
+  .cordada-avatar-marker {
+    border-radius: 50%;
+    border: 3px solid #d62828;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #1d3557;
+    color: #fff;
+    font-weight: 700;
+    font-size: 13px;
+    box-sizing: border-box;
+  }
+  .cordada-avatar-marker img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
 </style>
 <div id="{{ map_id }}" style="width: 100%; min-width: 320px; max-width: 960px; height: 460px; border: 1px solid #ccc; border-radius: 6px; margin-top: 6px;"></div>
@@ -55,7 +75,7 @@
 
       if (data.planned_route) {
         const plannedLayer = L.geoJSON(data.planned_route, {
-          style: { color: '#1d3557', weight: 3, opacity: 0.55, dashArray: '6, 6' }
+          style: { color: '#ff6b00', weight: 4, opacity: 0.9, dashArray: '8, 6' }
         }).bindTooltip('Ruta planificada').addTo(map);
         if (plannedLayer.getBounds().isValid()) {
           bounds.extend(plannedLayer.getBounds());
@@ -84,19 +104,45 @@
       let lastMarker = null;
       if (data.last_point) {
         const lp = data.last_point;
+        const user = data.user || {};
+        const statusColors = {
+          en_curs: '#2a9d8f',
+          emergencia: '#d62828',
+          pausat: '#f4a261',
+          finalitzat: '#6c757d'
+        };
+        const borderColor = statusColors[data.estat] || '#d62828';
+        const size = data.estat === 'emergencia' ? 42 : 36;
+        const displayName = user.nom_complet || user.username || 'Usuari';
+        const initials = displayName
+          .split(/\s+/)
+          .filter(Boolean)
+          .slice(0, 2)
+          .map(function (w) { return w[0].toUpperCase(); })
+          .join('') || '?';
+
+        const avatarHtml = user.avatar
+          ? '<div class="cordada-avatar-marker" style="width:' + size + 'px;height:' + size + 'px;border-color:' + borderColor + ';"><img src="' + user.avatar + '" alt="' + displayName + '"/></div>'
+          : '<div class="cordada-avatar-marker" style="width:' + size + 'px;height:' + size + 'px;border-color:' + borderColor + ';background:' + borderColor + ';">' + initials + '</div>';
+
+        const avatarIcon = L.divIcon({
+          html: avatarHtml,
+          className: '',
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+          popupAnchor: [0, -(size / 2)]
+        });
+
         const popupHtml =
-          '<div><strong>Última posició</strong><br/>' +
+          '<div><strong>' + displayName + '</strong><br/>' +
           lp.lat.toFixed(5) + ', ' + lp.lon.toFixed(5) +
           (lp.ele !== null ? ' (' + lp.ele + ' m)' : '') +
           (lp.timestamp ? '<br/>' + new Date(lp.timestamp).toLocaleString() : '') +
           '</div>';
-        lastMarker = L.circleMarker([lp.lat, lp.lon], {
-          radius: 9,
-          color: '#ffffff',
-          weight: 2.5,
-          fillColor: '#d62828',
-          fillOpacity: 1
-        }).bindPopup(popupHtml).bindTooltip('Última posició', { direction: 'top', offset: [0, -8] }).addTo(map);
+        lastMarker = L.marker([lp.lat, lp.lon], { icon: avatarIcon })
+          .bindPopup(popupHtml)
+          .bindTooltip(displayName, { direction: 'top', offset: [0, -(size / 2)] })
+          .addTo(map);
         bounds.extend([lp.lat, lp.lon]);
       }
 

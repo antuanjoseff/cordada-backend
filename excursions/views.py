@@ -5,10 +5,14 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
+from .models import GrupExcursionista, Membresia, Sortida
 from .serializers import (
+    GrupMembresiaSerializer,
     LoginTokenObtainPairSerializer,
     LogoutSerializer,
     RegistreSerializer,
+    SortidaDetallSerializer,
+    SortidaSerializer,
     UsuariSerializer,
 )
 
@@ -57,3 +61,63 @@ class PerfilUsuariView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+class ElsMeusGrupsView(generics.ListAPIView):
+    serializer_class = GrupMembresiaSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get_queryset(self):
+        return (
+            GrupExcursionista.objects.filter(
+                actiu=True,
+                membresies__usuari=self.request.user,
+                membresies__estat=Membresia.Estat.ACTIU,
+            )
+            .distinct()
+            .order_by('nom')
+        )
+
+
+class SortidesListView(generics.ListAPIView):
+    serializer_class = SortidaSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get_queryset(self):
+        qs = (
+            Sortida.objects.select_related('grup', 'ruta')
+            .filter(
+                grup__actiu=True,
+                grup__membresies__usuari=self.request.user,
+                grup__membresies__estat=Membresia.Estat.ACTIU,
+            )
+            .distinct()
+        )
+
+        estat_param = self.request.query_params.get('estat')
+        if estat_param:
+            estats = [e.strip() for e in estat_param.split(',') if e.strip()]
+            if estats:
+                qs = qs.filter(estat__in=estats)
+
+        grup_param = self.request.query_params.get('grup')
+        if grup_param and grup_param.isdigit():
+            qs = qs.filter(grup_id=int(grup_param))
+
+        return qs.order_by('data_sortida', 'hora_inici')
+
+
+class SortidaDetailView(generics.RetrieveAPIView):
+    serializer_class = SortidaDetallSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get_queryset(self):
+        return (
+            Sortida.objects.select_related('grup', 'ruta')
+            .filter(
+                grup__actiu=True,
+                grup__membresies__usuari=self.request.user,
+                grup__membresies__estat=Membresia.Estat.ACTIU,
+            )
+            .distinct()
+        )

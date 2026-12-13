@@ -6,7 +6,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import GrupExcursionista, Ruta, Sortida
+from .models import GrupExcursionista, Membresia, Ruta, Sortida
 
 Usuari = get_user_model()
 
@@ -162,3 +162,87 @@ class AdminMapTests(APITestCase):
         sortida_res = self.client.get(sortida_url)
         self.assertEqual(sortida_res.status_code, status.HTTP_200_OK)
         self.assertContains(sortida_res, f'sortida-map-{self.sortida.pk}')
+
+
+class SortidesApiTests(APITestCase):
+    def setUp(self):
+        self.pau = Usuari.objects.create_user(
+            username='pau_test',
+            email='pau_test@example.com',
+            password='pau_password',
+        )
+        self.grup_a = GrupExcursionista.objects.create(nom='Centre Excursionista A')
+        self.grup_b = GrupExcursionista.objects.create(nom='Centre Excursionista B')
+        Membresia.objects.create(
+            usuari=self.pau,
+            grup=self.grup_a,
+            rol=Membresia.Rol.MEMBRE,
+            estat=Membresia.Estat.ACTIU,
+        )
+        Membresia.objects.create(
+            usuari=self.pau,
+            grup=self.grup_b,
+            rol=Membresia.Rol.MEMBRE,
+            estat=Membresia.Estat.PENDENT,
+        )
+        self.ruta_a = Ruta.objects.create(
+            grup=self.grup_a,
+            nom='Puigmal',
+            dificultat=Ruta.Dificultat.DIFICIL,
+            distancia_m=14200,
+            desnivell_positiu_m=1100,
+            tracat=MultiLineString(
+                LineString([(2.11, 42.38, 1900.0), (2.116, 42.383, 2910.0)], srid=4326),
+                srid=4326,
+            ),
+        )
+        self.ruta_b = Ruta.objects.create(
+            grup=self.grup_b,
+            nom='Pedraforca',
+            dificultat=Ruta.Dificultat.MOLT_DIFICIL,
+        )
+        self.sortida_a = Sortida.objects.create(
+            ruta=self.ruta_a,
+            grup=self.grup_a,
+            titol='Pujada al Puigmal',
+            data_sortida=date(2026, 12, 20),
+            estat=Sortida.Estat.PLANIFICADA,
+        )
+        self.sortida_b = Sortida.objects.create(
+            ruta=self.ruta_b,
+            grup=self.grup_b,
+            titol='Volta al Pedraforca',
+            data_sortida=date(2026, 12, 21),
+            estat=Sortida.Estat.PLANIFICADA,
+        )
+
+    def test_sortides_scoped_to_active_memberships(self):
+        url = reverse('excursions:sortides-list')
+        self.assertEqual(self.client.get(url).status_code, status.HTTP_401_UNAUTHORIZED)
+
+        self.client.force_authenticate(user=self.pau)
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(res.data), 1)
+        self.assertEqual(res.data[0]['id'], self.sortida_a.pk)
+        self.assertEqual(res.data[0]['ruta']['nom'], 'Puigmal')
+        self.assertEqual(res.data[0]['grup']['nom'], 'Centre Excursionista A')
+
+        grups_res = self.client.get(reverse('excursions:grups-list'))
+        self.assertEqual(grups_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(grups_res.data), 1)
+        self.assertEqual(grups_res.data[0]['rol'], 'membre')
+
+    def test_sortida_detail_returns_coordinates_and_blocks_other_groups(self):
+        self.client.force_authenticate(user=self.pau)
+        detail_a = self.client.get(
+            reverse('excursions:sortides-detail', args=[self.sortida_a.pk])
+        )
+        self.assertEqual(detail_a.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(detail_a.data['tracat_coordenades']), 2)
+        self.assertEqual(detail_a.data['tracat_coordenades'][0][2], 1900.0)
+
+        detail_b = self.client.get(
+            reverse('excursions:sortides-detail', args=[self.sortida_b.pk])
+        )
+        self.assertEqual(detail_b.status_code, status.HTTP_404_NOT_FOUND)

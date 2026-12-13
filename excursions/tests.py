@@ -1,3 +1,106 @@
-from django.test import TestCase
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework import status
+from rest_framework.test import APITestCase
 
-# Create your tests here.
+Usuari = get_user_model()
+
+
+class AuthTokenTests(APITestCase):
+    def setUp(self):
+        self.register_url = reverse('excursions:auth-register')
+        self.login_url = reverse('excursions:auth-login')
+        self.refresh_url = reverse('excursions:auth-refresh')
+        self.logout_url = reverse('excursions:auth-logout')
+        self.me_url = reverse('excursions:auth-me')
+
+    def test_register_returns_tokens_and_user(self):
+        payload = {
+            'username': 'muntanyenc',
+            'email': 'muntanyenc@example.com',
+            'password': 'SuperSecurePassword123!',
+            'first_name': 'Marc',
+            'idioma': 'ca',
+        }
+        response = self.client.post(self.register_url, payload, format='json')
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIn('access', response.data)
+        self.assertIn('refresh', response.data)
+        self.assertEqual(response.data['usuari']['username'], 'muntanyenc')
+        self.assertEqual(response.data['usuari']['email'], 'muntanyenc@example.com')
+
+    def test_login_with_username_and_email(self):
+        Usuari.objects.create_user(
+            username='anna',
+            email='anna@example.com',
+            password='SuperSecurePassword123!',
+        )
+
+        res_username = self.client.post(
+            self.login_url,
+            {'username': 'anna', 'password': 'SuperSecurePassword123!'},
+            format='json',
+        )
+        self.assertEqual(res_username.status_code, status.HTTP_200_OK)
+        self.assertIn('access', res_username.data)
+
+        res_email = self.client.post(
+            self.login_url,
+            {'username': 'ANNA@example.com', 'password': 'SuperSecurePassword123!'},
+            format='json',
+        )
+        self.assertEqual(res_email.status_code, status.HTTP_200_OK)
+        self.assertEqual(res_email.data['usuari']['username'], 'anna')
+
+    def test_me_requires_auth_and_allows_update(self):
+        unauth = self.client.get(self.me_url)
+        self.assertEqual(unauth.status_code, status.HTTP_401_UNAUTHORIZED)
+
+        res = self.client.post(
+            self.register_url,
+            {
+                'username': 'laia',
+                'email': 'laia@example.com',
+                'password': 'SuperSecurePassword123!',
+            },
+            format='json',
+        )
+        access = res.data['access']
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+
+        me_res = self.client.get(self.me_url)
+        self.assertEqual(me_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(me_res.data['username'], 'laia')
+
+        patch_res = self.client.patch(
+            self.me_url,
+            {'telefon': '+34600111222', 'idioma': 'es'},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(patch_res.data['telefon'], '+34600111222')
+        self.assertEqual(patch_res.data['idioma'], 'es')
+
+    def test_refresh_and_logout_blacklist(self):
+        res = self.client.post(
+            self.register_url,
+            {
+                'username': 'pau',
+                'email': 'pau@example.com',
+                'password': 'SuperSecurePassword123!',
+            },
+            format='json',
+        )
+        access = res.data['access']
+        refresh = res.data['refresh']
+
+        refresh_res = self.client.post(self.refresh_url, {'refresh': refresh}, format='json')
+        self.assertEqual(refresh_res.status_code, status.HTTP_200_OK)
+        new_refresh = refresh_res.data['refresh']
+
+        self.client.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+        logout_res = self.client.post(self.logout_url, {'refresh': new_refresh}, format='json')
+        self.assertEqual(logout_res.status_code, status.HTTP_200_OK)
+
+        reuse_res = self.client.post(self.refresh_url, {'refresh': new_refresh}, format='json')
+        self.assertEqual(reuse_res.status_code, status.HTTP_401_UNAUTHORIZED)

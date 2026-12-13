@@ -231,6 +231,79 @@ class TrackAdmin(admin.GISModelAdmin):
     list_filter = ('estat', 'sortida__grup')
     search_fields = ('usuari__username', 'sortida__titol', 'sortida__ruta__nom')
     autocomplete_fields = ('usuari', 'sortida')
+    readonly_fields = ('mapa_preview', 'iniciat_el')
+    fieldsets = (
+        (
+            None,
+            {
+                'fields': ('usuari', 'sortida', 'estat', 'iniciat_el', 'finalitzat_el', 'ultima_actualitzacio'),
+            },
+        ),
+        (
+            _('Mapa del track i última posició'),
+            {
+                'fields': ('mapa_preview',),
+            },
+        ),
+        (
+            _('Geometria PostGIS (avançat)'),
+            {
+                'classes': ('collapse',),
+                'fields': ('ultim_punt',),
+            },
+        ),
+    )
+
+    @admin.display(description=_('Mapa del track'))
+    def mapa_preview(self, obj):
+        if not obj or not obj.pk:
+            return _('Guarda el track per visualitzar el mapa.')
+
+        punts = list(
+            obj.punts.only('id', 'ubicacio', 'timestamp').order_by('timestamp')
+        )
+        point = obj.ultim_punt
+        timestamp = obj.ultima_actualitzacio
+
+        if point is None and punts:
+            point = punts[-1].ubicacio
+            timestamp = punts[-1].timestamp
+
+        if point is None and not punts:
+            return _('Encara no hi ha cap coordenada gravada per a aquest track.')
+
+        trail = [[pt.ubicacio.y, pt.ubicacio.x] for pt in punts if pt.ubicacio]
+        if not trail and point is not None:
+            trail = [[point.y, point.x]]
+
+        planned_route = None
+        if obj.sortida_id and obj.sortida.ruta_id and obj.sortida.ruta.tracat:
+            planned_route = json.loads(obj.sortida.ruta.tracat.geojson)
+
+        last_point = None
+        if point is not None:
+            last_point = {
+                'lat': point.y,
+                'lon': point.x,
+                'ele': round(point.z, 1) if point.hasz else None,
+                'timestamp': timestamp.isoformat() if timestamp else None,
+            }
+
+        track_data = {
+            'trail': trail,
+            'last_point': last_point,
+            'planned_route': planned_route,
+        }
+        html = render_to_string(
+            'admin/excursions/includes/track_preview_map.html',
+            {
+                'map_id': f'track-map-{obj.pk}',
+                'track_data_json': json.dumps(track_data),
+                'punts_count': len(punts),
+                'last_timestamp': timestamp.strftime('%Y-%m-%d %H:%M:%S') if timestamp else '',
+            },
+        )
+        return mark_safe(html)
 
     def get_urls(self):
         custom_urls = [

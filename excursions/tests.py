@@ -494,3 +494,11 @@ class AdminLatestPositionsMapTests(APITestCase):
         empty_res = self.client.get(f'{data_url}?estat=emergencia')
         self.assertEqual(empty_res.status_code, status.HTTP_200_OK)
         self.assertEqual(len(empty_res.json()['positions']), 0)
+
+    def test_track_change_page_includes_trail_and_last_position_map(self):
+        change_url = reverse('admin:excursions_track_change', args=[self.track.pk])
+        res = self.client.get(change_url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertContains(res, f'track-map-{self.track.pk}')
+        self.assertContains(res, '41.976')
+        self.assertContains(res, '<strong>2</strong> punts gravats')

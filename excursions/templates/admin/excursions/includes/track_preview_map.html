@@ -1,0 +1,127 @@
+<style>
+  .field-mapa_preview .flex-container {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .field-mapa_preview .readonly {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+</style>
+<div id="{{ map_id }}" style="width: 100%; min-width: 320px; max-width: 960px; height: 460px; border: 1px solid #ccc; border-radius: 6px; margin-top: 6px;"></div>
+<div style="font-size: 12px; color: #555; margin-top: 6px;">
+  <strong>{{ punts_count }}</strong> punts gravats
+  {% if last_timestamp %} · Últim punt: <strong>{{ last_timestamp }}</strong>{% endif %}
+</div>
+<script>
+  (function () {
+    function initTrackMap() {
+      const container = document.getElementById('{{ map_id }}');
+      if (!container || container._leaflet_id) return;
+
+      const icgcTopo = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/topo/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const icgcOrto = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/orto/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+        maxZoom: 17,
+        attribution: '&copy; OpenTopoMap (CC-BY-SA)'
+      });
+      const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      });
+
+      const map = L.map(container, { layers: [icgcTopo] });
+      L.control.layers({
+        'ICGC Topogràfic': icgcTopo,
+        'ICGC Ortofoto': icgcOrto,
+        'OpenTopoMap': topo,
+        'OpenStreetMap': osm
+      }).addTo(map);
+
+      const data = {{ track_data_json|safe }};
+      const bounds = L.latLngBounds();
+
+      if (data.planned_route) {
+        const plannedLayer = L.geoJSON(data.planned_route, {
+          style: { color: '#1d3557', weight: 3, opacity: 0.55, dashArray: '6, 6' }
+        }).bindTooltip('Ruta planificada').addTo(map);
+        if (plannedLayer.getBounds().isValid()) {
+          bounds.extend(plannedLayer.getBounds());
+        }
+      }
+
+      if (data.trail && data.trail.length > 1) {
+        const trailLine = L.polyline(data.trail, {
+          color: '#e63946',
+          weight: 4,
+          opacity: 0.92
+        }).bindTooltip('Track gravat').addTo(map);
+        if (trailLine.getBounds().isValid()) {
+          bounds.extend(trailLine.getBounds());
+        }
+
+        const startPt = data.trail[0];
+        L.circleMarker(startPt, {
+          radius: 6,
+          color: '#1b8a3a',
+          fillColor: '#2ecc71',
+          fillOpacity: 1
+        }).bindTooltip('Inici del track').addTo(map);
+      }
+
+      if (data.last_point) {
+        const lp = data.last_point;
+        const popupHtml =
+          '<div><strong>Última posició</strong><br/>' +
+          lp.lat.toFixed(5) + ', ' + lp.lon.toFixed(5) +
+          (lp.ele !== null ? ' (' + lp.ele + ' m)' : '') +
+          (lp.timestamp ? '<br/>' + new Date(lp.timestamp).toLocaleString() : '') +
+          '</div>';
+        const lastMarker = L.circleMarker([lp.lat, lp.lon], {
+          radius: 9,
+          color: '#ffffff',
+          weight: 2.5,
+          fillColor: '#d62828',
+          fillOpacity: 1
+        }).bindPopup(popupHtml).bindTooltip('Última posició', { direction: 'top', offset: [0, -8] }).addTo(map);
+        bounds.extend([lp.lat, lp.lon]);
+        lastMarker.openPopup();
+      }
+
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [25, 25], maxZoom: 16 });
+      }
+
+      setTimeout(function () {
+        map.invalidateSize();
+        if (bounds.isValid()) {
+          map.fitBounds(bounds, { padding: [25, 25], maxZoom: 16 });
+        }
+      }, 150);
+    }
+
+    if (window.L) {
+      initTrackMap();
+      return;
+    }
+
+    if (!document.getElementById('cordada-leaflet-css')) {
+      const link = document.createElement('link');
+      link.id = 'cordada-leaflet-css';
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(link);
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.onload = initTrackMap;
+    document.head.appendChild(script);
+  })();
+</script>

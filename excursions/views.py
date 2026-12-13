@@ -1,3 +1,4 @@
+from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
@@ -5,14 +6,16 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from .models import GrupExcursionista, Membresia, Sortida
+from .models import GrupExcursionista, Membresia, Sortida, Track
 from .serializers import (
     GrupMembresiaSerializer,
     LoginTokenObtainPairSerializer,
     LogoutSerializer,
+    PuntsBatchInputSerializer,
     RegistreSerializer,
     SortidaDetallSerializer,
     SortidaSerializer,
+    TrackEstatSerializer,
     UsuariSerializer,
 )
 
@@ -121,3 +124,57 @@ class SortidaDetailView(generics.RetrieveAPIView):
             )
             .distinct()
         )
+
+
+def _get_sortida_for_user(user, sortida_id):
+    return get_object_or_404(
+        Sortida.objects.select_related('grup').filter(
+            grup__actiu=True,
+            grup__membresies__usuari=user,
+            grup__membresies__estat=Membresia.Estat.ACTIU,
+        ).distinct(),
+        pk=sortida_id,
+    )
+
+
+class SortidaPuntsBatchView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def post(self, request, pk):
+        sortida = _get_sortida_for_user(request.user, pk)
+        serializer = PuntsBatchInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        track, _ = Track.objects.get_or_create(
+            usuari=request.user,
+            sortida=sortida,
+            defaults={'estat': Track.Estat.EN_CURS},
+        )
+        rebuts = serializer.create_points_for_track(track)
+
+        return Response(
+            {
+                'track_id': track.pk,
+                'rebuts': rebuts,
+                'total_punts': track.punts.count(),
+                'estat': track.estat,
+                'ultima_actualitzacio': track.ultima_actualitzacio,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class SortidaTrackEstatView(APIView):
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def patch(self, request, pk):
+        sortida = _get_sortida_for_user(request.user, pk)
+        track, _ = Track.objects.get_or_create(
+            usuari=request.user,
+            sortida=sortida,
+            defaults={'estat': Track.Estat.EN_CURS},
+        )
+        serializer = TrackEstatSerializer(track, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)

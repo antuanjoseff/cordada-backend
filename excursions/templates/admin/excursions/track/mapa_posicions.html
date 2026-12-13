@@ -1,0 +1,358 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+    crossorigin=""
+  />
+  <style>
+    .cordada-pos-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      padding: 10px 14px;
+      background: var(--darkened-bg, #f8f8f8);
+      border: 1px solid var(--hairline-color, #ddd);
+      border-radius: 6px;
+    }
+    .cordada-pos-toolbar label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+    }
+    .cordada-pos-layout {
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 14px;
+      min-height: 640px;
+    }
+    @media (max-width: 960px) {
+      .cordada-pos-layout {
+        grid-template-columns: 1fr;
+      }
+    }
+    .cordada-user-list {
+      border: 1px solid var(--hairline-color, #ddd);
+      border-radius: 6px;
+      overflow-y: auto;
+      max-height: 680px;
+      background: var(--body-bg, #fff);
+    }
+    .cordada-user-item {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--hairline-color, #eee);
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    .cordada-user-item:hover,
+    .cordada-user-item.active {
+      background: var(--selected-bg, #eef5ff);
+    }
+    .cordada-user-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+    .cordada-user-name {
+      font-weight: 700;
+    }
+    .cordada-badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 10px;
+      color: #fff;
+      white-space: nowrap;
+    }
+    .cordada-badge-en_curs { background: #2a9d8f; }
+    .cordada-badge-emergencia { background: #d62828; }
+    .cordada-badge-pausat { background: #f4a261; color: #222; }
+    .cordada-badge-finalitzat { background: #6c757d; }
+    .cordada-user-meta {
+      font-size: 12px;
+      color: var(--body-quiet-color, #666);
+      line-height: 1.45;
+    }
+    #cordada-positions-map {
+      width: 100%;
+      min-height: 640px;
+      border: 1px solid var(--hairline-color, #ddd);
+      border-radius: 6px;
+      z-index: 1;
+    }
+  </style>
+{% endblock %}
+
+{% block breadcrumbs %}
+  <div class="breadcrumbs">
+    <a href="{% url 'admin:index' %}">{% translate "Inici" %}</a>
+    &rsaquo; <a href="{% url 'admin:app_list' app_label='excursions' %}">Excursions</a>
+    &rsaquo; <a href="{% url 'admin:excursions_track_changelist' %}">{% translate "Tracks" %}</a>
+    &rsaquo; {% translate "Mapa d'últimes posicions" %}
+  </div>
+{% endblock %}
+
+{% block content %}
+  <form method="get" class="cordada-pos-toolbar" id="cordada-pos-filters">
+    <label for="id_grup">
+      {% translate "Grup:" %}
+      <select name="grup" id="id_grup" onchange="this.form.submit()">
+        <option value="">{% translate "Tots els grups" %}</option>
+        {% for g in grups %}
+          <option value="{{ g.pk }}" {% if selected_grup_id == g.pk %}selected{% endif %}>
+            {{ g.nom }}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label for="id_sortida">
+      {% translate "Sortida:" %}
+      <select name="sortida" id="id_sortida" onchange="this.form.submit()">
+        <option value="">{% translate "Totes les sortides" %}</option>
+        {% for s in sortides %}
+          <option value="{{ s.pk }}" {% if selected_sortida_id == s.pk %}selected{% endif %}>
+            {{ s }}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label for="id_estat">
+      {% translate "Estat:" %}
+      <select name="estat" id="id_estat" onchange="this.form.submit()">
+        <option value="" {% if not selected_estat %}selected{% endif %}>{% translate "Tots" %}</option>
+        <option value="actius" {% if selected_estat == "actius" %}selected{% endif %}>
+          {% translate "Actius (en curs / pausat / emergència)" %}
+        </option>
+        {% for code, label in estats %}
+          <option value="{{ code }}" {% if selected_estat == code %}selected{% endif %}>
+            {{ label }}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label for="id_autorefresh">
+      <input type="checkbox" id="id_autorefresh" checked />
+      {% translate "Auto-refresc (15s)" %}
+    </label>
+
+    <button type="button" class="button" id="btn-refresh-now">
+      {% translate "Actualitzar ara" %}
+    </button>
+
+    <span id="cordada-pos-counter" style="margin-left: auto; font-size: 13px;"></span>
+
+    <a href="{% url 'admin:excursions_track_changelist' %}" class="button">
+      {% translate "Tornar a Tracks" %}
+    </a>
+  </form>
+
+  <div class="cordada-pos-layout">
+    <div class="cordada-user-list" id="cordada-user-list"></div>
+    <div id="cordada-positions-map"></div>
+  </div>
+
+  {{ positions_payload|json_script:"cordada-positions-data" }}
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+    crossorigin=""
+  ></script>
+  <script>
+    (function () {
+      const dataUrl = "{{ data_url }}";
+      const statusColors = {
+        en_curs: '#2a9d8f',
+        emergencia: '#d62828',
+        pausat: '#f4a261',
+        finalitzat: '#6c757d'
+      };
+
+      const icgcTopo = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/topo/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const icgcOrto = L.tileLayer('https://geoserveis.icgc.cat/icc_mapesmultibase/noutm/wmts/orto/GRID3857/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; ICGC (CC BY 4.0)'
+      });
+      const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+        maxZoom: 17,
+        attribution: '&copy; OpenTopoMap (CC-BY-SA)'
+      });
+      const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; OpenStreetMap contributors'
+      });
+
+      const map = L.map('cordada-positions-map', {
+        center: [41.9794, 2.8214],
+        zoom: 10,
+        layers: [icgcTopo]
+      });
+
+      L.control.layers({
+        'ICGC Topogràfic': icgcTopo,
+        'ICGC Ortofoto': icgcOrto,
+        'OpenTopoMap': topo,
+        'OpenStreetMap': osm
+      }).addTo(map);
+
+      const plannedLayerGroup = L.layerGroup().addTo(map);
+      const trailsLayerGroup = L.layerGroup().addTo(map);
+      const markersLayerGroup = L.layerGroup().addTo(map);
+
+      const listEl = document.getElementById('cordada-user-list');
+      const counterEl = document.getElementById('cordada-pos-counter');
+      let selectedTrackId = null;
+
+      function formatTimeAgo(iso) {
+        if (!iso) return '—';
+        const dt = new Date(iso);
+        const diffSec = Math.max(0, Math.floor((Date.now() - dt.getTime()) / 1000));
+        if (diffSec < 60) return 'fa ' + diffSec + ' s';
+        const diffMin = Math.floor(diffSec / 60);
+        if (diffMin < 60) return 'fa ' + diffMin + ' min';
+        const diffHours = Math.floor(diffMin / 60);
+        if (diffHours < 24) return 'fa ' + diffHours + ' h';
+        const diffDays = Math.floor(diffHours / 24);
+        return 'fa ' + diffDays + ' d';
+      }
+
+      function renderPayload(payload, fitBounds) {
+        plannedLayerGroup.clearLayers();
+        trailsLayerGroup.clearLayers();
+        markersLayerGroup.clearLayers();
+        listEl.innerHTML = '';
+
+        const positions = payload.positions || [];
+        const plannedRoutes = payload.planned_routes || [];
+
+        counterEl.innerHTML = '<strong>' + positions.length + '</strong> {% translate "usuaris al mapa" %}';
+
+        plannedRoutes.forEach(function (r) {
+          L.geoJSON(r.geometry, {
+            style: { color: '#1d3557', weight: 3, opacity: 0.55, dashArray: '6, 6' }
+          }).bindTooltip(r.nom).addTo(plannedLayerGroup);
+        });
+
+        if (!positions.length) {
+          listEl.innerHTML = '<div style="padding:14px;">{% translate "Encara no hi ha posicions enregistrades per a aquest filtre." %}</div>';
+          return;
+        }
+
+        const bounds = L.latLngBounds();
+        const itemById = {};
+        const markerById = {};
+
+        positions.forEach(function (pos) {
+          const color = statusColors[pos.estat] || '#1982c4';
+          const isSos = pos.estat === 'emergencia';
+
+          if (pos.trail && pos.trail.length > 1) {
+            L.polyline(pos.trail, {
+              color: color,
+              weight: isSos ? 4 : 3,
+              opacity: 0.7
+            }).addTo(trailsLayerGroup);
+          }
+
+          const marker = L.circleMarker([pos.lat, pos.lon], {
+            radius: isSos ? 10 : 8,
+            color: '#ffffff',
+            weight: 2,
+            fillColor: color,
+            fillOpacity: 0.95
+          }).addTo(markersLayerGroup);
+
+          const tsText = pos.timestamp
+            ? new Date(pos.timestamp).toLocaleString() + ' (' + formatTimeAgo(pos.timestamp) + ')'
+            : '—';
+
+          const popupHtml =
+            '<div style="min-width:230px;">' +
+            '<div style="font-weight:700; font-size:14px;">' + pos.nom_complet + ' (@' + pos.username + ')</div>' +
+            '<div style="margin:3px 0;"><span class="cordada-badge cordada-badge-' + pos.estat + '">' + pos.estat_label + '</span></div>' +
+            '<div style="font-size:12px; color:#444; line-height:1.45;">' +
+            '<strong>{% translate "Grup:" %}</strong> ' + pos.grup + '<br/>' +
+            '<strong>{% translate "Sortida:" %}</strong> ' + pos.sortida + '<br/>' +
+            '<strong>{% translate "Últim punt:" %}</strong> ' + tsText + '<br/>' +
+            '<strong>{% translate "Coord:" %}</strong> ' + pos.lat.toFixed(5) + ', ' + pos.lon.toFixed(5) +
+            (pos.ele !== null ? ' (' + pos.ele + ' m)' : '') + '<br/>' +
+            (pos.telefon ? '<strong>{% translate "Telèfon:" %}</strong> ' + pos.telefon + '<br/>' : '') +
+            (pos.contacte_emergencia ? '<strong>{% translate "Emergència:" %}</strong> ' + pos.contacte_emergencia + '<br/>' : '') +
+            '</div>' +
+            '<div style="margin-top:8px;"><a href="' + pos.admin_url + '">{% translate "Obrir track" %} &rarr;</a></div>' +
+            '</div>';
+
+          marker.bindPopup(popupHtml);
+          marker.bindTooltip(pos.nom_complet, { direction: 'top', offset: [0, -8] });
+          markerById[pos.track_id] = marker;
+          bounds.extend([pos.lat, pos.lon]);
+
+          const item = document.createElement('div');
+          item.className = 'cordada-user-item' + (selectedTrackId === pos.track_id ? ' active' : '');
+          item.innerHTML =
+            '<div class="cordada-user-header">' +
+            '<span class="cordada-user-name">' + pos.nom_complet + '</span>' +
+            '<span class="cordada-badge cordada-badge-' + pos.estat + '">' + pos.estat_label + '</span>' +
+            '</div>' +
+            '<div class="cordada-user-meta">' +
+            pos.grup + ' · ' + pos.sortida + '<br/>' +
+            '{% translate "Últim punt:" %} <strong>' + formatTimeAgo(pos.timestamp) + '</strong>' +
+            (pos.ele !== null ? ' · ' + pos.ele + ' m' : '') +
+            (pos.telefon ? '<br/>Tel: ' + pos.telefon : '') +
+            '</div>';
+
+          item.addEventListener('click', function () {
+            selectedTrackId = pos.track_id;
+            Object.values(itemById).forEach(function (el) { el.classList.remove('active'); });
+            item.classList.add('active');
+            map.setView([pos.lat, pos.lon], Math.max(map.getZoom(), 15));
+            marker.openPopup();
+          });
+
+          itemById[pos.track_id] = item;
+          listEl.appendChild(item);
+        });
+
+        if (fitBounds && bounds.isValid()) {
+          map.fitBounds(bounds, { padding: [35, 35], maxZoom: 15 });
+        }
+      }
+
+      const initialPayload = JSON.parse(document.getElementById('cordada-positions-data').textContent);
+      renderPayload(initialPayload, true);
+
+      function fetchLatest() {
+        const qs = window.location.search || '';
+        fetch(dataUrl + qs, { credentials: 'same-origin' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (data) {
+            if (data) renderPayload(data, false);
+          })
+          .catch(function () {});
+      }
+
+      document.getElementById('btn-refresh-now').addEventListener('click', fetchLatest);
+
+      const autoRefreshCheckbox = document.getElementById('id_autorefresh');
+      setInterval(function () {
+        if (autoRefreshCheckbox.checked) {
+          fetchLatest();
+        }
+      }, 15000);
+    })();
+  </script>
+{% endblock %}

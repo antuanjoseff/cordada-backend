@@ -8,6 +8,8 @@ from .views import (
     PerfilUsuariView,
     RegistreView,
     SortidaDetailView,
+    SortidaPuntsBatchView,
+    SortidaTrackEstatView,
     SortidesListView,
 )
 
@@ -22,4 +24,6 @@ urlpatterns = [
     path('grups/', ElsMeusGrupsView.as_view(), name='grups-list'),
     path('sortides/', SortidesListView.as_view(), name='sortides-list'),
     path('sortides/<int:pk>/', SortidaDetailView.as_view(), name='sortides-detail'),
+    path('sortides/<int:pk>/punts/', SortidaPuntsBatchView.as_view(), name='sortides-punts'),
+    path('sortides/<int:pk>/track/', SortidaTrackEstatView.as_view(), name='sortides-track'),
 ]

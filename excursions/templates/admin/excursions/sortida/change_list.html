@@ -1,10 +1,15 @@
-m{% extends "admin/change_list.html" %}
+{% extends "admin/change_list.html" %}
 {% load i18n %}
 
 {% block object-tools-items %}
   <li>
     <a href="{% url 'admin:excursions_ruta_mapa' %}?planificades=1" class="viewlink">
       {% translate "Mapa de rutes planificades" %}
+    </a>
+  </li>
+  <li>
+    <a href="{% url 'admin:excursions_track_mapa_posicions' %}" class="viewlink">
+      {% translate "Mapa d'últimes posicions" %}
     </a>
   </li>
   {{ block.super }}

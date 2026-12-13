@@ -2,6 +2,8 @@ import json
 
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.gis import admin
+from django.db.models import Prefetch
+from django.http import JsonResponse
 from django.template.loader import render_to_string
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -211,6 +213,138 @@ class TrackAdmin(admin.GISModelAdmin):
     list_filter = ('estat', 'sortida__grup')
     search_fields = ('usuari__username', 'sortida__titol', 'sortida__ruta__nom')
     autocomplete_fields = ('usuari', 'sortida')
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                'mapa-posicions/',
+                self.admin_site.admin_view(self.mapa_posicions_view),
+                name='excursions_track_mapa_posicions',
+            ),
+            path(
+                'mapa-posicions/data/',
+                self.admin_site.admin_view(self.mapa_posicions_data_view),
+                name='excursions_track_mapa_posicions_data',
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def _build_positions_payload(self, request):
+        grup_id = request.GET.get('grup')
+        sortida_id = request.GET.get('sortida')
+        estat = request.GET.get('estat', '')
+
+        punts_prefetch = Prefetch(
+            'punts',
+            queryset=PuntTrack.objects.only('id', 'track_id', 'ubicacio', 'timestamp').order_by('timestamp'),
+        )
+        tracks_qs = (
+            Track.objects.select_related('usuari', 'sortida', 'sortida__grup', 'sortida__ruta')
+            .prefetch_related(punts_prefetch)
+            .order_by('-ultima_actualitzacio', '-iniciat_el')
+        )
+
+        if grup_id and grup_id.isdigit():
+            tracks_qs = tracks_qs.filter(sortida__grup_id=int(grup_id))
+        if sortida_id and sortida_id.isdigit():
+            tracks_qs = tracks_qs.filter(sortida_id=int(sortida_id))
+        if estat == 'actius':
+            tracks_qs = tracks_qs.filter(
+                estat__in=[Track.Estat.EN_CURS, Track.Estat.EMERGENCIA, Track.Estat.PAUSAT]
+            )
+        elif estat in dict(Track.Estat.choices):
+            tracks_qs = tracks_qs.filter(estat=estat)
+
+        # Una última posició per usuari (el track més recent del filtre)
+        seen_users = set()
+        positions = []
+        planned_routes = {}
+
+        for track in tracks_qs:
+            if track.usuari_id in seen_users:
+                continue
+
+            punts = list(track.punts.all())
+            point = track.ultim_punt
+            timestamp = track.ultima_actualitzacio
+
+            if point is None and punts:
+                last_pt = punts[-1]
+                point = last_pt.ubicacio
+                timestamp = last_pt.timestamp
+
+            if point is None:
+                continue
+
+            seen_users.add(track.usuari_id)
+
+            trail = [[pt.ubicacio.y, pt.ubicacio.x] for pt in punts if pt.ubicacio]
+            if not trail:
+                trail = [[point.y, point.x]]
+
+            ruta = track.sortida.ruta
+            if ruta and ruta.tracat and ruta.pk not in planned_routes:
+                planned_routes[ruta.pk] = {
+                    'id': ruta.pk,
+                    'nom': ruta.nom,
+                    'geometry': json.loads(ruta.tracat.geojson),
+                }
+
+            positions.append(
+                {
+                    'track_id': track.pk,
+                    'usuari_id': track.usuari_id,
+                    'username': track.usuari.username,
+                    'nom_complet': track.usuari.get_full_name() or track.usuari.username,
+                    'telefon': track.usuari.telefon,
+                    'contacte_emergencia': track.usuari.contacte_emergencia,
+                    'grup': track.sortida.grup.nom,
+                    'sortida': str(track.sortida),
+                    'ruta_id': ruta.pk if ruta else None,
+                    'estat': track.estat,
+                    'estat_label': str(track.get_estat_display()),
+                    'lat': point.y,
+                    'lon': point.x,
+                    'ele': round(point.z, 1) if point.hasz else None,
+                    'timestamp': timestamp.isoformat() if timestamp else None,
+                    'punts_count': len(punts),
+                    'trail': trail,
+                    'admin_url': reverse('admin:excursions_track_change', args=[track.pk]),
+                }
+            )
+
+        return {
+            'positions': positions,
+            'planned_routes': list(planned_routes.values()),
+        }
+
+    def mapa_posicions_view(self, request):
+        grup_id = request.GET.get('grup')
+        sortida_id = request.GET.get('sortida')
+        estat = request.GET.get('estat', '')
+
+        payload = self._build_positions_payload(request)
+
+        sortides_qs = Sortida.objects.select_related('grup', 'ruta').order_by('-data_sortida')
+        if grup_id and grup_id.isdigit():
+            sortides_qs = sortides_qs.filter(grup_id=int(grup_id))
+
+        context = {
+            **self.admin_site.each_context(request),
+            'title': _('Mapa d\'últimes posicions dels usuaris'),
+            'grups': GrupExcursionista.objects.filter(actiu=True).order_by('nom'),
+            'sortides': sortides_qs[:50],
+            'estats': Track.Estat.choices,
+            'selected_grup_id': int(grup_id) if (grup_id and grup_id.isdigit()) else None,
+            'selected_sortida_id': int(sortida_id) if (sortida_id and sortida_id.isdigit()) else None,
+            'selected_estat': estat,
+            'positions_payload': payload,
+            'data_url': reverse('admin:excursions_track_mapa_posicions_data'),
+        }
+        return TemplateResponse(request, 'admin/excursions/track/mapa_posicions.html', context)
+
+    def mapa_posicions_data_view(self, request):
+        return JsonResponse(self._build_positions_payload(request))
 
 
 @admin.register(PuntTrack)

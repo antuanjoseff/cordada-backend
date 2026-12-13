@@ -6,7 +6,7 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from .models import GrupExcursionista, Membresia, Ruta, Sortida
+from .models import GrupExcursionista, Membresia, PuntTrack, Ruta, Sortida, Track
 
 Usuari = get_user_model()
 
@@ -247,6 +247,93 @@ class SortidesApiTests(APITestCase):
         )
         self.assertEqual(detail_b.status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_batch_points_ingestion_idempotent_and_updates_track(self):
+        self.client.force_authenticate(user=self.pau)
+        url = reverse('excursions:sortides-punts', args=[self.sortida_a.pk])
+
+        # Bloc 1
+        res1 = self.client.post(
+            url,
+            {
+                'punts': [
+                    {
+                        'lat': 42.3801,
+                        'lon': 2.1101,
+                        'ele': 1905.0,
+                        'timestamp': '2026-12-20T09:00:00Z',
+                    },
+                    {
+                        'lat': 42.3805,
+                        'lon': 2.1105,
+                        'ele': 1920.0,
+                        'timestamp': '2026-12-20T09:00:30Z',
+                    },
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        self.assertEqual(res1.data['total_punts'], 2)
+
+        # Reenviament duplicat + punt nou (idempotència)
+        res2 = self.client.post(
+            url,
+            {
+                'punts': [
+                    {
+                        'lat': 42.3805,
+                        'lon': 2.1105,
+                        'ele': 1920.0,
+                        'timestamp': '2026-12-20T09:00:30Z',
+                    },
+                    {
+                        'lat': 42.3810,
+                        'lon': 2.1110,
+                        'ele': 1950.0,
+                        'timestamp': '2026-12-20T09:01:00Z',
+                    },
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertEqual(res2.data['total_punts'], 3)
+
+        track = Track.objects.get(usuari=self.pau, sortida=self.sortida_a)
+        self.assertEqual(PuntTrack.objects.filter(track=track).count(), 3)
+        self.assertAlmostEqual(track.ultim_punt.y, 42.3810, places=4)
+        self.assertAlmostEqual(track.ultim_punt.z, 1950.0, places=1)
+
+        # Actualitzar estat del track a finalitzat
+        status_url = reverse('excursions:sortides-track', args=[self.sortida_a.pk])
+        patch_res = self.client.patch(
+            status_url,
+            {'estat': Track.Estat.FINALITZAT},
+            format='json',
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_200_OK)
+        track.refresh_from_db()
+        self.assertEqual(track.estat, Track.Estat.FINALITZAT)
+        self.assertIsNotNone(track.finalitzat_el)
+
+        # Usuari sense membresia activa al grup B no pot enviar punts
+        url_b = reverse('excursions:sortides-punts', args=[self.sortida_b.pk])
+        denied = self.client.post(
+            url_b,
+            {
+                'punts': [
+                    {
+                        'lat': 42.2,
+                        'lon': 1.7,
+                        'ele': 1500.0,
+                        'timestamp': '2026-12-21T09:00:00Z',
+                    },
+                ],
+            },
+            format='json',
+        )
+        self.assertEqual(denied.status_code, status.HTTP_404_NOT_FOUND)
+
 
 class GpxElevationTests(APITestCase):
     def test_noisy_flat_track_filters_gps_jitter(self):
@@ -272,3 +359,85 @@ class GpxElevationTests(APITestCase):
         self.assertLessEqual(gain, 100.0)
         self.assertGreater(loss, 65.0)
         self.assertLessEqual(loss, 80.0)
+
+
+class AdminLatestPositionsMapTests(APITestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        from django.contrib.gis.geos import Point
+        from .models import Membresia, PuntTrack, Track
+
+        self.admin_user = Usuari.objects.create_superuser(
+            username='admin_pos',
+            email='admin_pos@example.com',
+            password='admin_pos',
+        )
+        self.client.force_login(self.admin_user)
+
+        self.grup = GrupExcursionista.objects.create(nom='Grup Seguiment')
+        self.hiker = Usuari.objects.create_user(
+            username='excursionista1',
+            email='excursionista1@example.com',
+            password='excursionista1',
+            telefon='+34600999888',
+        )
+        Membresia.objects.create(
+            usuari=self.hiker,
+            grup=self.grup,
+            rol=Membresia.Rol.MEMBRE,
+            estat=Membresia.Estat.ACTIU,
+        )
+        self.ruta = Ruta.objects.create(
+            grup=self.grup,
+            nom='Ruta Seguiment',
+            tracat=MultiLineString(
+                LineString([(2.82, 41.97, 70.0), (2.88, 41.98, 450.0)], srid=4326),
+                srid=4326,
+            ),
+        )
+        self.sortida = Sortida.objects.create(
+            ruta=self.ruta,
+            grup=self.grup,
+            titol='Sortida En Directe',
+            data_sortida=date(2026, 12, 20),
+            estat=Sortida.Estat.EN_CURS,
+        )
+        self.track = Track.objects.create(
+            usuari=self.hiker,
+            sortida=self.sortida,
+            estat=Track.Estat.EN_CURS,
+        )
+        PuntTrack.objects.create(
+            track=self.track,
+            ubicacio=Point(2.83, 41.972, 120.0, srid=4326),
+            timestamp=datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc),
+        )
+        PuntTrack.objects.create(
+            track=self.track,
+            ubicacio=Point(2.85, 41.976, 250.0, srid=4326),
+            timestamp=datetime(2026, 12, 20, 9, 15, tzinfo=timezone.utc),
+        )
+
+    def test_latest_positions_map_html_and_json(self):
+        url = reverse('admin:excursions_track_mapa_posicions')
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertContains(res, 'cordada-positions-map')
+        positions = res.context['positions_payload']['positions']
+        self.assertEqual(len(positions), 1)
+        self.assertEqual(positions[0]['username'], 'excursionista1')
+        self.assertAlmostEqual(positions[0]['lat'], 41.976, places=4)
+        self.assertAlmostEqual(positions[0]['lon'], 2.85, places=4)
+        self.assertEqual(positions[0]['ele'], 250.0)
+        self.assertEqual(len(positions[0]['trail']), 2)
+
+        data_url = reverse('admin:excursions_track_mapa_posicions_data')
+        data_res = self.client.get(f'{data_url}?estat=actius&grup={self.grup.pk}')
+        self.assertEqual(data_res.status_code, status.HTTP_200_OK)
+        body = data_res.json()
+        self.assertEqual(len(body['positions']), 1)
+        self.assertEqual(len(body['planned_routes']), 1)
+
+        empty_res = self.client.get(f'{data_url}?estat=emergencia')
+        self.assertEqual(empty_res.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(empty_res.json()['positions']), 0)

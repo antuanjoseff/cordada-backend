@@ -1,11 +1,13 @@
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.utils.translation import gettext_lazy as _
+from django.contrib.gis.geos import Point
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 
-from .models import GrupExcursionista, Membresia, Ruta, Sortida
+from .models import GrupExcursionista, Membresia, PuntTrack, Ruta, Sortida, Track
 
 Usuari = get_user_model()
 
@@ -186,3 +188,75 @@ class SortidaDetallSerializer(SortidaSerializer):
                 ele = pt[2] if len(pt) > 2 else 0.0
                 coords.append([lon, lat, ele])
         return coords
+
+
+class PuntTrackInputSerializer(serializers.Serializer):
+    lat = serializers.FloatField(min_value=-90.0, max_value=90.0)
+    lon = serializers.FloatField(min_value=-180.0, max_value=180.0)
+    ele = serializers.FloatField(required=False, default=0.0)
+    timestamp = serializers.DateTimeField()
+
+
+class PuntsBatchInputSerializer(serializers.Serializer):
+    punts = PuntTrackInputSerializer(many=True, allow_empty=False, max_length=500)
+    estat = serializers.ChoiceField(
+        choices=Track.Estat.choices,
+        required=False,
+    )
+
+    def create_points_for_track(self, track):
+        punts_data = self.validated_data['punts']
+        nous_punts = [
+            PuntTrack(
+                track=track,
+                ubicacio=Point(p['lon'], p['lat'], p.get('ele', 0.0), srid=4326),
+                timestamp=p['timestamp'],
+            )
+            for p in punts_data
+        ]
+        PuntTrack.objects.bulk_create(nous_punts, ignore_conflicts=True)
+
+        mes_recent = max(punts_data, key=lambda p: p['timestamp'])
+        update_fields = []
+        if (
+            track.ultima_actualitzacio is None
+            or mes_recent['timestamp'] >= track.ultima_actualitzacio
+        ):
+            track.ultim_punt = Point(
+                mes_recent['lon'],
+                mes_recent['lat'],
+                mes_recent.get('ele', 0.0),
+                srid=4326,
+            )
+            track.ultima_actualitzacio = mes_recent['timestamp']
+            update_fields.extend(['ultim_punt', 'ultima_actualitzacio'])
+
+        nou_estat = self.validated_data.get('estat')
+        if nou_estat and track.estat != nou_estat:
+            track.estat = nou_estat
+            update_fields.append('estat')
+            if nou_estat == Track.Estat.FINALITZAT and track.finalitzat_el is None:
+                track.finalitzat_el = timezone.now()
+                update_fields.append('finalitzat_el')
+
+        if update_fields:
+            track.save(update_fields=update_fields)
+
+        return len(punts_data)
+
+
+class TrackEstatSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Track
+        fields = ('id', 'sortida', 'estat', 'iniciat_el', 'finalitzat_el', 'ultima_actualitzacio')
+        read_only_fields = ('id', 'sortida', 'iniciat_el', 'finalitzat_el', 'ultima_actualitzacio')
+
+    def update(self, instance, validated_data):
+        nou_estat = validated_data.get('estat', instance.estat)
+        instance.estat = nou_estat
+        if nou_estat == Track.Estat.FINALITZAT and instance.finalitzat_el is None:
+            instance.finalitzat_el = timezone.now()
+        elif nou_estat in (Track.Estat.EN_CURS, Track.Estat.PAUSAT):
+            instance.finalitzat_el = None
+        instance.save(update_fields=['estat', 'finalitzat_el'])
+        return instance

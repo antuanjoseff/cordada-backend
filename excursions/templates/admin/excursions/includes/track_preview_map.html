@@ -13,6 +13,7 @@
   <strong>{{ punts_count }}</strong> punts gravats
   {% if last_timestamp %} · Últim punt: <strong>{{ last_timestamp }}</strong>{% endif %}
 </div>
+<script id="{{ map_id }}-data" type="application/json">{{ track_data_json|safe }}</script>
 <script>
   (function () {
     function initTrackMap() {
@@ -36,7 +37,11 @@
         attribution: '&copy; OpenStreetMap contributors'
       });
 
-      const map = L.map(container, { layers: [icgcTopo] });
+      const map = L.map(container, {
+        center: [41.9794, 2.8214],
+        zoom: 12,
+        layers: [icgcTopo]
+      });
       L.control.layers({
         'ICGC Topogràfic': icgcTopo,
         'ICGC Ortofoto': icgcOrto,
@@ -44,7 +49,8 @@
         'OpenStreetMap': osm
       }).addTo(map);
 
-      const data = {{ track_data_json|safe }};
+      const dataEl = document.getElementById('{{ map_id }}-data');
+      const data = JSON.parse(dataEl.textContent);
       const bounds = L.latLngBounds();
 
       if (data.planned_route) {
@@ -75,6 +81,7 @@
         }).bindTooltip('Inici del track').addTo(map);
       }
 
+      let lastMarker = null;
       if (data.last_point) {
         const lp = data.last_point;
         const popupHtml =
@@ -83,7 +90,7 @@
           (lp.ele !== null ? ' (' + lp.ele + ' m)' : '') +
           (lp.timestamp ? '<br/>' + new Date(lp.timestamp).toLocaleString() : '') +
           '</div>';
-        const lastMarker = L.circleMarker([lp.lat, lp.lon], {
+        lastMarker = L.circleMarker([lp.lat, lp.lon], {
           radius: 9,
           color: '#ffffff',
           weight: 2.5,
@@ -91,11 +98,13 @@
           fillOpacity: 1
         }).bindPopup(popupHtml).bindTooltip('Última posició', { direction: 'top', offset: [0, -8] }).addTo(map);
         bounds.extend([lp.lat, lp.lon]);
-        lastMarker.openPopup();
       }
 
       if (bounds.isValid()) {
         map.fitBounds(bounds, { padding: [25, 25], maxZoom: 16 });
+      }
+      if (lastMarker) {
+        lastMarker.openPopup();
       }
 
       setTimeout(function () {

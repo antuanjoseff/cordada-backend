@@ -1,6 +1,7 @@
 from django.shortcuts import get_object_or_404
 from django.utils.translation import gettext_lazy as _
 from rest_framework import generics, permissions, status
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -32,7 +33,7 @@ class RegistreView(generics.CreateAPIView):
         refresh = RefreshToken.for_user(usuari)
         return Response(
             {
-                'usuari': UsuariSerializer(usuari).data,
+                'usuari': UsuariSerializer(usuari, context={'request': request}).data,
                 'refresh': str(refresh),
                 'access': str(refresh.access_token),
             },
@@ -61,6 +62,7 @@ class LogoutView(APIView):
 class PerfilUsuariView(generics.RetrieveUpdateAPIView):
     serializer_class = UsuariSerializer
     permission_classes = (permissions.IsAuthenticated,)
+    parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def get_object(self):
         return self.request.user
@@ -178,3 +180,45 @@ class SortidaTrackEstatView(APIView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class SortidaCompanysLatestView(APIView):
+    """Retorna l'última posició coneguda (i avatar) de cada participant d'una sortida."""
+
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def get(self, request, pk):
+        sortida = _get_sortida_for_user(request.user, pk)
+        tracks = (
+            Track.objects.select_related('usuari')
+            .filter(sortida=sortida, ultim_punt__isnull=False)
+            .order_by('-ultima_actualitzacio')
+        )
+
+        result = []
+        for track in tracks:
+            pt = track.ultim_punt
+            avatar_url = (
+                request.build_absolute_uri(track.usuari.avatar.url)
+                if track.usuari.avatar
+                else None
+            )
+            result.append(
+                {
+                    'track_id': track.pk,
+                    'usuari_id': track.usuari_id,
+                    'username': track.usuari.username,
+                    'nom_complet': track.usuari.get_full_name() or track.usuari.username,
+                    'avatar': avatar_url,
+                    'estat': track.estat,
+                    'lat': pt.y,
+                    'lon': pt.x,
+                    'ele': round(pt.z, 1) if pt.hasz else None,
+                    'timestamp': (
+                        track.ultima_actualitzacio.isoformat()
+                        if track.ultima_actualitzacio
+                        else None
+                    ),
+                }
+            )
+        return Response(result, status=status.HTTP_200_OK)

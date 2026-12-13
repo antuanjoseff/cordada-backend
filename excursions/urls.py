@@ -7,6 +7,7 @@ from .views import (
     LogoutView,
     PerfilUsuariView,
     RegistreView,
+    SortidaCompanysLatestView,
     SortidaDetailView,
     SortidaPuntsBatchView,
     SortidaTrackEstatView,
@@ -26,4 +27,5 @@ urlpatterns = [
     path('sortides/<int:pk>/', SortidaDetailView.as_view(), name='sortides-detail'),
     path('sortides/<int:pk>/punts/', SortidaPuntsBatchView.as_view(), name='sortides-punts'),
     path('sortides/<int:pk>/track/', SortidaTrackEstatView.as_view(), name='sortides-track'),
+    path('sortides/<int:pk>/companys/', SortidaCompanysLatestView.as_view(), name='sortides-companys'),
 ]

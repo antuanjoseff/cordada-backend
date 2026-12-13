@@ -1,8 +1,13 @@
 from datetime import date
+from io import BytesIO
+import tempfile
 
 from django.contrib.auth import get_user_model
 from django.contrib.gis.geos import LineString, MultiLineString
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from django.urls import reverse
+from PIL import Image
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -333,6 +338,54 @@ class SortidesApiTests(APITestCase):
             format='json',
         )
         self.assertEqual(denied.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_avatar_upload_and_companys_latest_positions(self):
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media):
+                self.client.force_authenticate(user=self.pau)
+
+                # Generem una imatge PNG de 800x800 per provar el redimensionat a 512x512 JPEG
+                buf = BytesIO()
+                Image.new('RGB', (800, 800), color=(106, 27, 154)).save(buf, format='PNG')
+                buf.seek(0)
+                upload = SimpleUploadedFile('foto.png', buf.read(), content_type='image/png')
+
+                me_res = self.client.patch(
+                    reverse('excursions:auth-me'),
+                    {'avatar': upload},
+                    format='multipart',
+                )
+                self.assertEqual(me_res.status_code, status.HTTP_200_OK)
+                self.assertIsNotNone(me_res.data['avatar'])
+                self.assertIn('/media/avatars/', me_res.data['avatar'])
+
+                self.pau.refresh_from_db()
+                with Image.open(self.pau.avatar.path) as saved_img:
+                    self.assertLessEqual(saved_img.width, 512)
+                    self.assertLessEqual(saved_img.height, 512)
+
+                # Enviem un punt a la sortida A i comprovem /companys/
+                self.client.post(
+                    reverse('excursions:sortides-punts', args=[self.sortida_a.pk]),
+                    {
+                        'punts': [
+                            {
+                                'lat': 42.3801,
+                                'lon': 2.1101,
+                                'ele': 1905.0,
+                                'timestamp': '2026-12-20T09:00:00Z',
+                            },
+                        ],
+                    },
+                    format='json',
+                )
+                companys_res = self.client.get(
+                    reverse('excursions:sortides-companys', args=[self.sortida_a.pk])
+                )
+                self.assertEqual(companys_res.status_code, status.HTTP_200_OK)
+                self.assertEqual(len(companys_res.data), 1)
+                self.assertEqual(companys_res.data[0]['username'], 'pau_test')
+                self.assertIn('/media/avatars/', companys_res.data[0]['avatar'])
 
 
 class GpxElevationTests(APITestCase):

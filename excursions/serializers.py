@@ -1,8 +1,12 @@
+from io import BytesIO
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
-from django.utils.translation import gettext_lazy as _
 from django.contrib.gis.geos import Point
+from django.core.files.base import ContentFile
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
+from PIL import Image, ImageOps
 from rest_framework import serializers
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
@@ -13,6 +17,8 @@ Usuari = get_user_model()
 
 
 class UsuariSerializer(serializers.ModelSerializer):
+    avatar = serializers.ImageField(required=False, allow_null=True)
+
     class Meta:
         model = Usuari
         fields = (
@@ -24,8 +30,34 @@ class UsuariSerializer(serializers.ModelSerializer):
             'telefon',
             'contacte_emergencia',
             'idioma',
+            'avatar',
         )
         read_only_fields = ('id', 'username')
+
+    def validate_avatar(self, value):
+        if value is None:
+            return None
+        try:
+            img = Image.open(value)
+            img = ImageOps.exif_transpose(img)
+            if img.mode != 'RGB':
+                img = img.convert('RGB')
+            img.thumbnail((512, 512), Image.Resampling.LANCZOS)
+            buf = BytesIO()
+            img.save(buf, format='JPEG', quality=85, optimize=True)
+            buf.seek(0)
+            filename = f'avatar_{self.instance.pk if self.instance else "new"}.jpg'
+            return ContentFile(buf.read(), name=filename)
+        except Exception:
+            raise serializers.ValidationError(_('No s\'ha pogut processar la imatge.'))
+
+    def update(self, instance, validated_data):
+        if 'avatar' in validated_data:
+            old_avatar = instance.avatar
+            new_avatar = validated_data['avatar']
+            if old_avatar and old_avatar != new_avatar:
+                old_avatar.delete(save=False)
+        return super().update(instance, validated_data)
 
 
 class RegistreSerializer(serializers.ModelSerializer):
@@ -75,7 +107,7 @@ class LoginTokenObtainPairSerializer(TokenObtainPairSerializer):
                 attrs[self.username_field] = user.username
 
         data = super().validate(attrs)
-        data['usuari'] = UsuariSerializer(self.user).data
+        data['usuari'] = UsuariSerializer(self.user, context=self.context).data
         return data
 
 

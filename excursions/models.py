@@ -23,6 +23,12 @@ class Usuari(AbstractUser):
         choices=Idioma.choices,
         default=Idioma.CA,
     )
+    avatar = models.ImageField(
+        _('foto de perfil'),
+        upload_to='avatars/',
+        null=True,
+        blank=True,
+    )
 
     class Meta:
         verbose_name = _('usuari')

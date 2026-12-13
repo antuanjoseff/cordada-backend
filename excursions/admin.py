@@ -39,14 +39,32 @@ def _render_route_preview(ruta: Ruta | None, map_id: str = 'ruta-preview-map'):
 
 @admin.register(Usuari)
 class UsuariAdmin(UserAdmin):
-    list_display = ('username', 'email', 'first_name', 'last_name', 'idioma', 'is_staff')
+    list_display = ('avatar_thumb', 'username', 'email', 'first_name', 'last_name', 'idioma', 'is_staff')
+    list_display_links = ('avatar_thumb', 'username')
     list_filter = ('idioma', 'is_staff', 'is_superuser', 'is_active')
+    readonly_fields = ('avatar_preview',)
     fieldsets = UserAdmin.fieldsets + (
         (
             _('Dades d\'excursionista'),
-            {'fields': ('telefon', 'contacte_emergencia', 'idioma')},
+            {'fields': ('avatar', 'avatar_preview', 'telefon', 'contacte_emergencia', 'idioma')},
         ),
     )
+
+    @admin.display(description=_('Foto'))
+    def avatar_thumb(self, obj):
+        if not obj.avatar:
+            return '—'
+        return mark_safe(
+            f'<img src="{obj.avatar.url}" style="width:28px;height:28px;border-radius:50%;object-fit:cover;" />'
+        )
+
+    @admin.display(description=_('Previsualització'))
+    def avatar_preview(self, obj):
+        if not obj.avatar:
+            return _('Sense foto de perfil')
+        return mark_safe(
+            f'<img src="{obj.avatar.url}" style="width:96px;height:96px;border-radius:50%;object-fit:cover;border:2px solid #6a1b9a;" />'
+        )
 
 
 class MembresiaInline(admin.TabularInline):
@@ -296,6 +314,11 @@ class TrackAdmin(admin.GISModelAdmin):
                     'usuari_id': track.usuari_id,
                     'username': track.usuari.username,
                     'nom_complet': track.usuari.get_full_name() or track.usuari.username,
+                    'avatar': (
+                        request.build_absolute_uri(track.usuari.avatar.url)
+                        if track.usuari.avatar
+                        else None
+                    ),
                     'telefon': track.usuari.telefon,
                     'contacte_emergencia': track.usuari.contacte_emergencia,
                     'grup': track.sortida.grup.nom,

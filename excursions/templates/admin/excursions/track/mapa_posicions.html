@@ -65,6 +65,32 @@
     .cordada-user-name {
       font-weight: 700;
     }
+    .cordada-user-identity {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .cordada-avatar-sm {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 2px solid #6a1b9a;
+      flex-shrink: 0;
+    }
+    .cordada-avatar-marker {
+      border-radius: 50%;
+      overflow: hidden;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      background: #fff;
+    }
+    .cordada-avatar-marker img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
     .cordada-badge {
       font-size: 11px;
       font-weight: 700;
@@ -268,22 +294,46 @@
             }).addTo(trailsLayerGroup);
           }
 
-          const marker = L.circleMarker([pos.lat, pos.lon], {
-            radius: isSos ? 10 : 8,
-            color: '#ffffff',
-            weight: 2,
-            fillColor: color,
-            fillOpacity: 0.95
-          }).addTo(markersLayerGroup);
+          let marker;
+          if (pos.avatar) {
+            const size = isSos ? 42 : 36;
+            const icon = L.divIcon({
+              className: '',
+              iconSize: [size, size],
+              iconAnchor: [size / 2, size / 2],
+              html:
+                '<div class="cordada-avatar-marker" style="width:' + size + 'px;height:' + size + 'px;border:3px solid ' + color + ';">' +
+                '<img src="' + pos.avatar + '" alt="' + pos.nom_complet + '" />' +
+                '</div>'
+            });
+            marker = L.marker([pos.lat, pos.lon], { icon: icon }).addTo(markersLayerGroup);
+          } else {
+            marker = L.circleMarker([pos.lat, pos.lon], {
+              radius: isSos ? 10 : 8,
+              color: '#ffffff',
+              weight: 2,
+              fillColor: color,
+              fillOpacity: 0.95
+            }).addTo(markersLayerGroup);
+          }
 
           const tsText = pos.timestamp
             ? new Date(pos.timestamp).toLocaleString() + ' (' + formatTimeAgo(pos.timestamp) + ')'
             : '—';
 
+          const avatarPopupHtml = pos.avatar
+            ? '<img src="' + pos.avatar + '" style="width:40px;height:40px;border-radius:50%;object-fit:cover;border:2px solid ' + color + ';flex-shrink:0;" />'
+            : '';
+
           const popupHtml =
             '<div style="min-width:230px;">' +
+            '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px;">' +
+            avatarPopupHtml +
+            '<div>' +
             '<div style="font-weight:700; font-size:14px;">' + pos.nom_complet + ' (@' + pos.username + ')</div>' +
-            '<div style="margin:3px 0;"><span class="cordada-badge cordada-badge-' + pos.estat + '">' + pos.estat_label + '</span></div>' +
+            '<div style="margin-top:2px;"><span class="cordada-badge cordada-badge-' + pos.estat + '">' + pos.estat_label + '</span></div>' +
+            '</div>' +
+            '</div>' +
             '<div style="font-size:12px; color:#444; line-height:1.45;">' +
             '<strong>{% translate "Grup:" %}</strong> ' + pos.grup + '<br/>' +
             '<strong>{% translate "Sortida:" %}</strong> ' + pos.sortida + '<br/>' +
@@ -297,15 +347,19 @@
             '</div>';
 
           marker.bindPopup(popupHtml);
-          marker.bindTooltip(pos.nom_complet, { direction: 'top', offset: [0, -8] });
+          marker.bindTooltip(pos.nom_complet, { direction: 'top', offset: [0, -14] });
           markerById[pos.track_id] = marker;
           bounds.extend([pos.lat, pos.lon]);
+
+          const avatarListHtml = pos.avatar
+            ? '<img src="' + pos.avatar + '" class="cordada-avatar-sm" alt="" />'
+            : '';
 
           const item = document.createElement('div');
           item.className = 'cordada-user-item' + (selectedTrackId === pos.track_id ? ' active' : '');
           item.innerHTML =
             '<div class="cordada-user-header">' +
-            '<span class="cordada-user-name">' + pos.nom_complet + '</span>' +
+            '<span class="cordada-user-identity">' + avatarListHtml + '<span class="cordada-user-name">' + pos.nom_complet + '</span></span>' +
             '<span class="cordada-badge cordada-badge-' + pos.estat + '">' + pos.estat_label + '</span>' +
             '</div>' +
             '<div class="cordada-user-meta">' +

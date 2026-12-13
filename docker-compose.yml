@@ -40,7 +40,7 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.docker.network=webproxy"
-      - "traefik.http.routers.cordada.rule=Host(`cordada.trackio.es`)"
+      - "traefik.http.routers.cordada.rule=Host(`cordada.itracks.es`)"
       - "traefik.http.routers.cordada.priority=100"
       - "traefik.http.routers.cordada.entrypoints=websecure"
       - "traefik.http.routers.cordada.tls=true"

@@ -246,3 +246,29 @@ class SortidesApiTests(APITestCase):
             reverse('excursions:sortides-detail', args=[self.sortida_b.pk])
         )
         self.assertEqual(detail_b.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class GpxElevationTests(APITestCase):
+    def test_noisy_flat_track_filters_gps_jitter(self):
+        from .gpx import compute_gain_and_loss
+
+        # Oscil·lacions petites de ±2 m sobre un terreny pla (soroll GPS)
+        elevations = [100.0 + (2.0 if i % 2 == 0 else -2.0) for i in range(40)]
+        distances = [i * 10.0 for i in range(40)]
+        gain, loss = compute_gain_and_loss(elevations, distances)
+        self.assertEqual(gain, 0.0)
+        self.assertEqual(loss, 0.0)
+
+    def test_real_climb_and_descent_matches_trackio_logic(self):
+        from .gpx import compute_gain_and_loss
+
+        # Pujada suau de 100 m a 200 m i baixada a 120 m cada 20 m
+        up = [100.0 + i * 5.0 for i in range(21)]
+        down = [200.0 - i * 5.0 for i in range(1, 17)]
+        elevations = up + down
+        distances = [i * 20.0 for i in range(len(elevations))]
+        gain, loss = compute_gain_and_loss(elevations, distances)
+        self.assertGreater(gain, 85.0)
+        self.assertLessEqual(gain, 100.0)
+        self.assertGreater(loss, 65.0)
+        self.assertLessEqual(loss, 80.0)

@@ -39,14 +39,34 @@ def _render_route_preview(ruta: Ruta | None, map_id: str = 'ruta-preview-map'):
 
 @admin.register(Usuari)
 class UsuariAdmin(UserAdmin):
-    list_display = ('avatar_thumb', 'username', 'email', 'first_name', 'last_name', 'idioma', 'is_staff')
+    list_display = (
+        'avatar_thumb',
+        'username',
+        'email',
+        'first_name',
+        'last_name',
+        'share_location_permission',
+        'idioma',
+        'is_staff',
+    )
     list_display_links = ('avatar_thumb', 'username')
-    list_filter = ('idioma', 'is_staff', 'is_superuser', 'is_active')
+    list_filter = ('share_location_permission', 'idioma', 'is_staff', 'is_superuser', 'is_active')
     readonly_fields = ('avatar_preview',)
+    filter_horizontal = UserAdmin.filter_horizontal + ('ubicacio_usuaris_permesos',)
     fieldsets = UserAdmin.fieldsets + (
         (
             _('Dades d\'excursionista'),
-            {'fields': ('avatar', 'avatar_preview', 'telefon', 'contacte_emergencia', 'idioma')},
+            {
+                'fields': (
+                    'avatar',
+                    'avatar_preview',
+                    'telefon',
+                    'contacte_emergencia',
+                    'idioma',
+                    'share_location_permission',
+                    'ubicacio_usuaris_permesos',
+                )
+            },
         ),
     )
 

@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .views import (
+    CompanysCentreListView,
     ElsMeusGrupsView,
     LoginView,
     LogoutView,
@@ -23,6 +24,7 @@ urlpatterns = [
     path('auth/logout/', LogoutView.as_view(), name='auth-logout'),
     path('auth/me/', PerfilUsuariView.as_view(), name='auth-me'),
     path('grups/', ElsMeusGrupsView.as_view(), name='grups-list'),
+    path('grups/companys/', CompanysCentreListView.as_view(), name='grups-companys'),
     path('sortides/', SortidesListView.as_view(), name='sortides-list'),
     path('sortides/<int:pk>/', SortidaDetailView.as_view(), name='sortides-detail'),
     path('sortides/<int:pk>/punts/', SortidaPuntsBatchView.as_view(), name='sortides-punts'),

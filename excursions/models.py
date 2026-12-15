@@ -11,6 +11,12 @@ class Usuari(AbstractUser):
         CA = 'ca', _('Català')
         ES = 'es', _('Espanyol')
 
+    class ShareLocationPermission(models.TextChoices):
+        NINGU = 'ningu', _('Ningú')
+        CENTRE = 'centre', _('El meu centre excursionista')
+        SELECCIONATS = 'seleccionats', _('Usuaris individuals del meu centre')
+        TOTS = 'tots', _('Tots els usuaris')
+
     telefon = models.CharField(_('telèfon'), max_length=30, blank=True)
     contacte_emergencia = models.CharField(
         _('contacte d\'emergència'),
@@ -29,10 +35,47 @@ class Usuari(AbstractUser):
         null=True,
         blank=True,
     )
+    share_location_permission = models.CharField(
+        _('qui pot veure la meva posició'),
+        max_length=20,
+        choices=ShareLocationPermission.choices,
+        default=ShareLocationPermission.CENTRE,
+    )
+    ubicacio_usuaris_permesos = models.ManyToManyField(
+        'self',
+        symmetrical=False,
+        blank=True,
+        related_name='comparteixen_ubicacio_amb_mi',
+        verbose_name=_('usuaris autoritzats a veure la posició'),
+    )
 
     class Meta:
         verbose_name = _('usuari')
         verbose_name_plural = _('usuaris')
+
+    def pot_veure_ubicacio(self, viewer) -> bool:
+        """Comprova si `viewer` té permís per veure la ubicació d'aquest usuari."""
+        if not viewer or not viewer.is_authenticated:
+            return False
+        if viewer.pk == self.pk:
+            return True
+        if self.share_location_permission == self.ShareLocationPermission.NINGU:
+            return False
+        if self.share_location_permission == self.ShareLocationPermission.TOTS:
+            return True
+        if self.share_location_permission == self.ShareLocationPermission.SELECCIONATS:
+            return self.ubicacio_usuaris_permesos.filter(pk=viewer.pk).exists()
+        # CENTRE: han de compartir almenys un grup excursionista actiu
+        viewer_group_ids = Membresia.objects.filter(
+            usuari_id=viewer.pk,
+            estat=Membresia.Estat.ACTIU,
+            grup__actiu=True,
+        ).values_list('grup_id', flat=True)
+        return Membresia.objects.filter(
+            usuari_id=self.pk,
+            estat=Membresia.Estat.ACTIU,
+            grup_id__in=viewer_group_ids,
+        ).exists()
 
     def __str__(self):
         return self.get_full_name() or self.username

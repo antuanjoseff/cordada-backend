@@ -387,6 +387,102 @@ class SortidesApiTests(APITestCase):
                 self.assertEqual(companys_res.data[0]['username'], 'pau_test')
                 self.assertIn('/media/avatars/', companys_res.data[0]['avatar'])
 
+    def test_location_privacy_modes_and_club_members_endpoint(self):
+        laia = Usuari.objects.create_user(
+            username='laia_club',
+            email='laia_club@example.com',
+            password='pw',
+            first_name='Laia',
+            last_name='Puig',
+        )
+        oriol = Usuari.objects.create_user(
+            username='oriol_club',
+            email='oriol_club@example.com',
+            password='pw',
+            first_name='Oriol',
+        )
+        forani = Usuari.objects.create_user(
+            username='forani_b',
+            email='forani_b@example.com',
+            password='pw',
+        )
+        Membresia.objects.create(usuari=laia, grup=self.grup_a, estat=Membresia.Estat.ACTIU)
+        Membresia.objects.create(usuari=oriol, grup=self.grup_a, estat=Membresia.Estat.ACTIU)
+        Membresia.objects.create(usuari=forani, grup=self.grup_b, estat=Membresia.Estat.ACTIU)
+
+        # Pau llista els companys del seu centre (ha de veure laia i oriol, no forani ni a si mateix)
+        self.client.force_authenticate(user=self.pau)
+        club_res = self.client.get(reverse('excursions:grups-companys'))
+        self.assertEqual(club_res.status_code, status.HTTP_200_OK)
+        usernames = {u['username'] for u in club_res.data}
+        self.assertEqual(usernames, {'laia_club', 'oriol_club'})
+
+        # Pau envia un punt a la sortida A
+        self.client.post(
+            reverse('excursions:sortides-punts', args=[self.sortida_a.pk]),
+            {
+                'punts': [
+                    {
+                        'lat': 42.3801,
+                        'lon': 2.1101,
+                        'ele': 1905.0,
+                        'timestamp': '2026-12-20T09:00:00Z',
+                    },
+                ],
+            },
+            format='json',
+        )
+
+        # No pot afegir un usuari d'un altre centre a ubicacio_usuaris_permesos
+        bad_patch = self.client.patch(
+            reverse('excursions:auth-me'),
+            {
+                'share_location_permission': Usuari.ShareLocationPermission.SELECCIONATS,
+                'ubicacio_usuaris_permesos': [forani.pk],
+            },
+            format='json',
+        )
+        self.assertEqual(bad_patch.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # Pau configura privacitat SELECCIONATS només amb laia
+        ok_patch = self.client.patch(
+            reverse('excursions:auth-me'),
+            {
+                'share_location_permission': Usuari.ShareLocationPermission.SELECCIONATS,
+                'ubicacio_usuaris_permesos': [laia.pk],
+            },
+            format='json',
+        )
+        self.assertEqual(ok_patch.status_code, status.HTTP_200_OK)
+        self.assertEqual(ok_patch.data['ubicacio_usuaris_permesos'], [laia.pk])
+
+        # Laia SÍ que veu en Pau a /companys/
+        self.client.force_authenticate(user=laia)
+        res_laia = self.client.get(
+            reverse('excursions:sortides-companys', args=[self.sortida_a.pk])
+        )
+        self.assertEqual([u['username'] for u in res_laia.data], ['pau_test'])
+
+        # Oriol NO veu en Pau perquè no és a la llista de seleccionats
+        self.client.force_authenticate(user=oriol)
+        res_oriol = self.client.get(
+            reverse('excursions:sortides-companys', args=[self.sortida_a.pk])
+        )
+        self.assertEqual(res_oriol.data, [])
+
+        # Si Pau passa a NINGU, tampoc el veu la Laia
+        self.client.force_authenticate(user=self.pau)
+        self.client.patch(
+            reverse('excursions:auth-me'),
+            {'share_location_permission': Usuari.ShareLocationPermission.NINGU},
+            format='json',
+        )
+        self.client.force_authenticate(user=laia)
+        res_laia_ningu = self.client.get(
+            reverse('excursions:sortides-companys', args=[self.sortida_a.pk])
+        )
+        self.assertEqual(res_laia_ningu.data, [])
+
 
 class GpxElevationTests(APITestCase):
     def test_noisy_flat_track_filters_gps_jitter(self):

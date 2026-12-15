@@ -7,8 +7,9 @@ from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView
 
-from .models import GrupExcursionista, Membresia, Sortida, Track
+from .models import GrupExcursionista, Membresia, Sortida, Track, Usuari
 from .serializers import (
+    CompanyCentreSerializer,
     GrupMembresiaSerializer,
     LoginTokenObtainPairSerializer,
     LogoutSerializer,
@@ -81,6 +82,42 @@ class ElsMeusGrupsView(generics.ListAPIView):
             )
             .distinct()
             .order_by('nom')
+        )
+
+
+class CompanysCentreListView(generics.ListAPIView):
+    """Retorna els membres actius dels centres excursionistes de l'usuari (excloent-lo a ell)."""
+
+    serializer_class = CompanyCentreSerializer
+    permission_classes = (permissions.IsAuthenticated,)
+
+    def _get_my_group_ids(self):
+        return set(
+            Membresia.objects.filter(
+                usuari=self.request.user,
+                estat=Membresia.Estat.ACTIU,
+                grup__actiu=True,
+            ).values_list('grup_id', flat=True)
+        )
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        ctx['shared_group_ids'] = self._get_my_group_ids()
+        return ctx
+
+    def get_queryset(self):
+        my_group_ids = self._get_my_group_ids()
+        if not my_group_ids:
+            return Usuari.objects.none()
+        return (
+            Usuari.objects.filter(
+                is_active=True,
+                membresies__grup_id__in=my_group_ids,
+                membresies__estat=Membresia.Estat.ACTIU,
+            )
+            .exclude(pk=self.request.user.pk)
+            .distinct()
+            .order_by('first_name', 'last_name', 'username')
         )
 
 
@@ -197,6 +234,8 @@ class SortidaCompanysLatestView(APIView):
 
         result = []
         for track in tracks:
+            if not track.usuari.pot_veure_ubicacio(request.user):
+                continue
             pt = track.ultim_punt
             avatar_url = (
                 request.build_absolute_uri(track.usuari.avatar.url)

@@ -18,6 +18,11 @@ Usuari = get_user_model()
 
 class UsuariSerializer(serializers.ModelSerializer):
     avatar = serializers.ImageField(required=False, allow_null=True)
+    ubicacio_usuaris_permesos = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Usuari.objects.all(),
+        required=False,
+    )
 
     class Meta:
         model = Usuari
@@ -31,8 +36,37 @@ class UsuariSerializer(serializers.ModelSerializer):
             'contacte_emergencia',
             'idioma',
             'avatar',
+            'share_location_permission',
+            'ubicacio_usuaris_permesos',
         )
         read_only_fields = ('id', 'username')
+
+    def validate_ubicacio_usuaris_permesos(self, users):
+        if not self.instance or not users:
+            return users
+        my_group_ids = set(
+            Membresia.objects.filter(
+                usuari=self.instance,
+                estat=Membresia.Estat.ACTIU,
+                grup__actiu=True,
+            ).values_list('grup_id', flat=True)
+        )
+        valid_ids = set(
+            Membresia.objects.filter(
+                grup_id__in=my_group_ids,
+                estat=Membresia.Estat.ACTIU,
+            ).values_list('usuari_id', flat=True)
+        )
+        invalid = [
+            u.username
+            for u in users
+            if u.pk == self.instance.pk or u.pk not in valid_ids
+        ]
+        if invalid:
+            raise serializers.ValidationError(
+                _('Només pots seleccionar membres actius dels teus centres excursionistes.')
+            )
+        return users
 
     def validate_avatar(self, value):
         if value is None:
@@ -134,6 +168,29 @@ class GrupResumSerializer(serializers.ModelSerializer):
     class Meta:
         model = GrupExcursionista
         fields = ('id', 'nom', 'slug')
+
+
+class CompanyCentreSerializer(serializers.ModelSerializer):
+    nom_complet = serializers.SerializerMethodField()
+    grups = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Usuari
+        fields = ('id', 'username', 'nom_complet', 'avatar', 'grups')
+
+    def get_nom_complet(self, obj):
+        return obj.get_full_name() or obj.username
+
+    def get_grups(self, obj):
+        shared_group_ids = self.context.get('shared_group_ids', set())
+        return list(
+            obj.membresies.filter(
+                estat=Membresia.Estat.ACTIU,
+                grup_id__in=shared_group_ids,
+            )
+            .select_related('grup')
+            .values_list('grup__nom', flat=True)
+        )
 
 
 class GrupMembresiaSerializer(serializers.ModelSerializer):
